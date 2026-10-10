@@ -1,0 +1,424 @@
+<?php
+require __DIR__ . '/lib/bootstrap.php';
+send_security_headers();
+$admin = require_admin();
+
+const OK_MESSAGES = [
+    'saved' => 'Akses PRO berhasil disimpan.',
+    'deleted' => 'Akses PRO berhasil dicabut.',
+];
+const ERR_MESSAGES = [
+    'invalid_email' => 'Format email tidak valid.',
+    'name_long' => 'Nama maksimal 100 karakter.',
+    'invalid_date' => 'Tanggal kadaluarsa tidak valid.',
+    'action' => 'Aksi tidak dikenal.',
+    'db' => 'Terjadi masalah pada database. Coba lagi.',
+];
+
+/** Tabel whitelist. Dibaca juga oleh aplikasi Ulanganku untuk mengecek fitur PRO. */
+function ensure_schema(): void
+{
+    db_query('CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        email TEXT NOT NULL,
+        name TEXT NOT NULL,
+        picture TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )');
+    db_query('CREATE TABLE IF NOT EXISTS pro_access (
+        email TEXT PRIMARY KEY,
+        name TEXT NOT NULL DEFAULT \'\',
+        expires_on DATE NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )');
+}
+
+function read_email(): string
+{
+    $email = strtolower(trim((string) ($_POST['email'] ?? '')));
+    if (!valid_email($email)) {
+        throw new InvalidArgumentException('invalid_email');
+    }
+    return $email;
+}
+
+function save_access(): void
+{
+    $email = read_email();
+    $name = trim((string) ($_POST['name'] ?? ''));
+    if (mb_strlen($name) > 100) {
+        throw new InvalidArgumentException('name_long');
+    }
+    $expires = (string) ($_POST['expires_on'] ?? '');
+    $date = DateTimeImmutable::createFromFormat('!Y-m-d', $expires);
+    if ($date === false || $date->format('Y-m-d') !== $expires) {
+        throw new InvalidArgumentException('invalid_date');
+    }
+    db_query(
+        'INSERT INTO pro_access (email, name, expires_on) VALUES ($1, $2, $3)
+         ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name, expires_on = EXCLUDED.expires_on, updated_at = now()',
+        [$email, $name, $expires]
+    );
+}
+
+function delete_access(): void
+{
+    $email = read_email();
+    db_query('DELETE FROM pro_access WHERE email = $1', [$email]);
+}
+
+// ---------- Aksi POST (Post/Redirect/Get) ----------
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verify_csrf();
+    $action = (string) ($_POST['action'] ?? '');
+    try {
+        ensure_schema();
+        if ($action === 'save') {
+            save_access();
+            redirect('dashboard.php?ok=saved');
+        }
+        if ($action === 'delete') {
+            delete_access();
+            redirect('dashboard.php?ok=deleted');
+        }
+        redirect('dashboard.php?err=action');
+    } catch (InvalidArgumentException $ex) {
+        redirect('dashboard.php?err=' . $ex->getMessage());
+    } catch (RuntimeException $ex) {
+        error_log('Admin action failed: ' . $ex->getMessage());
+        redirect('dashboard.php?err=db');
+    }
+}
+
+// ---------- Data untuk halaman ----------
+$filter = in_array($_GET['filter'] ?? 'all', ['all', 'active', 'expired'], true) ? (string) $_GET['filter'] : 'all';
+$q = mb_substr(trim((string) ($_GET['q'] ?? '')), 0, 80);
+$today = "(now() AT TIME ZONE 'Asia/Jakarta')::date";
+
+$where = [];
+$params = [];
+if ($q !== '') {
+    $params[] = '%' . like_escape($q) . '%';
+    $n = count($params);
+    $where[] = '(p.email ILIKE $' . $n . ' OR p.name ILIKE $' . $n . ')';
+}
+if ($filter === 'active') {
+    $where[] = "p.expires_on >= {$today}";
+}
+if ($filter === 'expired') {
+    $where[] = "p.expires_on < {$today}";
+}
+$whereSql = $where ? 'WHERE ' . implode(' AND ', $where) : '';
+
+$dbError = null;
+$rows = [];
+$counts = ['total' => 0, 'active' => 0, 'expired' => 0, 'expiring' => 0];
+$users = null;
+$flashOk = OK_MESSAGES[(string) ($_GET['ok'] ?? '')] ?? null;
+$flashErr = ERR_MESSAGES[(string) ($_GET['err'] ?? '')] ?? null;
+
+try {
+    ensure_schema();
+    $rows = db_query(
+        "SELECT p.email,
+                COALESCE(NULLIF(p.name, ''), u.name, '') AS name,
+                to_char(p.expires_on, 'YYYY-MM-DD') AS expires_on,
+                (p.expires_on - {$today})::int AS days_left
+           FROM pro_access p
+           LEFT JOIN LATERAL (
+                SELECT name FROM users WHERE lower(email) = p.email ORDER BY created_at DESC LIMIT 1
+           ) u ON true
+           {$whereSql}
+          ORDER BY p.expires_on DESC, p.email ASC",
+        $params
+    );
+    $countRow = db_query(
+        "SELECT count(*)::int AS total,
+                count(*) FILTER (WHERE p.expires_on >= {$today})::int AS active,
+                count(*) FILTER (WHERE p.expires_on < {$today})::int AS expired,
+                count(*) FILTER (WHERE p.expires_on >= {$today} AND p.expires_on <= {$today} + 7)::int AS expiring
+           FROM pro_access p"
+    )[0] ?? [];
+    foreach ($counts as $key => $_) {
+        $counts[$key] = (int) ($countRow[$key] ?? 0);
+    }
+    $userRow = db_query('SELECT count(*)::int AS n FROM users')[0] ?? [];
+    $users = (int) ($userRow['n'] ?? 0);
+} catch (RuntimeException $ex) {
+    error_log('Dashboard query failed: ' . $ex->getMessage());
+    $dbError = 'Data belum dapat dimuat dari database. Periksa DATABASE_URL lalu muat ulang halaman.';
+}
+
+$csrf = csrf_token();
+$todayLong = format_date_long(new DateTimeImmutable('now', new DateTimeZone('Asia/Jakarta')));
+$defaultExpiry = (new DateTimeImmutable('now', new DateTimeZone('Asia/Jakarta')))->modify('+30 days')->format('Y-m-d');
+$tabBase = ['q' => $q];
+?>
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Akses PRO - Ulanganku Admin</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/style.css">
+  <link rel="stylesheet" href="assets/admin.css">
+</head>
+<body>
+<div class="app-shell">
+
+  <aside class="sidebar" id="sidebar">
+    <a href="dashboard.php" class="sidebar-brand" aria-label="Beranda admin"><?= brand() ?></a>
+
+    <button type="button" class="btn btn-primary btn-block create-button" data-open="form-modal">
+      <?= icon('plus', 18) ?> Tambah akses
+    </button>
+
+    <nav class="main-nav" aria-label="Navigasi admin">
+      <a href="dashboard.php" class="active" aria-current="page"><?= icon('shield') ?> Akses PRO</a>
+    </nav>
+
+    <div class="sidebar-spacer"></div>
+
+    <a href="https://ulanganku.vercel.app" class="sidebar-link" target="_blank" rel="noopener noreferrer">
+      <?= icon('external', 17) ?> Halaman utama
+    </a>
+
+    <div class="account-card">
+      <span class="avatar-fallback"><?= e(strtoupper(substr($admin, 0, 1))) ?></span>
+      <div class="account-text">
+        <strong title="<?= e($admin) ?>"><?= e($admin) ?></strong>
+        <span>Administrator</span>
+      </div>
+      <form method="post" action="logout.php">
+        <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+        <button class="icon-button" type="submit" aria-label="Keluar" title="Keluar"><?= icon('logout', 17) ?></button>
+      </form>
+    </div>
+  </aside>
+
+  <button type="button" class="sidebar-backdrop" id="sidebar-backdrop" aria-label="Tutup menu" hidden data-toggle-sidebar></button>
+
+  <main class="workspace">
+    <header class="topbar">
+      <button type="button" class="icon-button mobile-menu" aria-label="Buka menu" data-toggle-sidebar><?= icon('menu') ?></button>
+      <div class="topbar-title">Akses PRO</div>
+      <div class="topbar-actions">
+        <button type="button" class="btn btn-primary" data-open="form-modal"><?= icon('plus', 16) ?> Tambah akses</button>
+      </div>
+    </header>
+
+    <div class="page-content">
+      <section class="welcome-row">
+        <div>
+          <span class="eyebrow">ADMIN</span>
+          <h1>Akses PRO</h1>
+          <p>Kelola email yang mendapat fitur PRO di Ulanganku.</p>
+        </div>
+        <div class="chip"><?= icon('clock', 15) ?> <?= e($todayLong) ?></div>
+      </section>
+
+      <?php if ($flashOk): ?>
+        <div class="notice" role="status"><?= icon('check', 16) ?><span><?= e($flashOk) ?></span></div>
+      <?php endif; ?>
+      <?php if ($flashErr): ?>
+        <div class="notice notice-danger" role="alert"><?= icon('alert', 16) ?><span><?= e($flashErr) ?></span></div>
+      <?php endif; ?>
+      <?php if ($dbError): ?>
+        <div class="notice notice-danger" role="alert"><?= icon('alert', 16) ?><span><?= e($dbError) ?></span></div>
+      <?php endif; ?>
+
+      <section class="metric-grid">
+        <article class="metric">
+          <div class="metric-icon"><?= icon('users') ?></div>
+          <div>
+            <span>Akun Ulanganku</span>
+            <strong><?= $users === null ? '–' : number_format($users, 0, ',', '.') ?></strong>
+            <small>Pengguna yang sudah login</small>
+          </div>
+        </article>
+        <article class="metric">
+          <div class="metric-icon"><?= icon('file') ?></div>
+          <div>
+            <span>Total whitelist</span>
+            <strong><?= number_format($counts['total'], 0, ',', '.') ?></strong>
+            <small>Email terdaftar akses PRO</small>
+          </div>
+        </article>
+        <article class="metric">
+          <div class="metric-icon"><?= icon('trend') ?></div>
+          <div>
+            <span>PRO aktif</span>
+            <strong><?= number_format($counts['active'], 0, ',', '.') ?></strong>
+            <small><i class="live-dot"></i> Bisa memakai fitur PRO</small>
+          </div>
+        </article>
+        <article class="metric">
+          <div class="metric-icon"><?= icon('clock') ?></div>
+          <div>
+            <span>Segera berakhir</span>
+            <strong><?= number_format($counts['expiring'], 0, ',', '.') ?></strong>
+            <small>Berakhir dalam 7 hari</small>
+          </div>
+        </article>
+      </section>
+
+      <section class="panel">
+        <div class="list-toolbar">
+          <nav class="tabs" aria-label="Filter status">
+            <?php
+            $tabs = ['all' => 'Semua', 'active' => 'Aktif', 'expired' => 'Kadaluarsa'];
+            foreach ($tabs as $key => $label):
+                $href = 'dashboard.php?' . http_build_query(['filter' => $key] + $tabBase);
+                $countKey = $key === 'all' ? 'total' : $key;
+            ?>
+              <a href="<?= e($href) ?>" class="tab<?= $filter === $key ? ' tab-on' : '' ?>" <?= $filter === $key ? 'aria-current="page"' : '' ?>>
+                <?= e($label) ?> <span><?= $counts[$countKey] ?></span>
+              </a>
+            <?php endforeach; ?>
+          </nav>
+
+          <form class="search-field" method="get" action="dashboard.php" role="search">
+            <input type="hidden" name="filter" value="<?= e($filter) ?>">
+            <?= icon('search', 16) ?>
+            <input type="search" name="q" value="<?= e($q) ?>" placeholder="Cari nama atau email..." aria-label="Cari nama atau email" maxlength="80">
+          </form>
+        </div>
+
+        <?php if (!$rows): ?>
+          <div class="empty-state">
+            <div class="empty-icon"><?= icon($q !== '' || $filter !== 'all' ? 'search' : 'shield', 22) ?></div>
+            <h3><?= $q !== '' || $filter !== 'all' ? 'Tidak ada hasil' : 'Belum ada whitelist' ?></h3>
+            <p><?= $q !== '' || $filter !== 'all' ? 'Coba ubah kata kunci atau filter.' : 'Tambahkan email pengguna agar mereka bisa memakai fitur PRO.' ?></p>
+          </div>
+        <?php else: ?>
+          <div class="table">
+            <div class="table-row table-head student-cols">
+              <span>Nama pengguna</span><span>Email</span><span>Status PRO</span><span>Kadaluarsa</span><span>Sisa</span><span></span>
+            </div>
+            <?php foreach ($rows as $row):
+                $email = (string) $row['email'];
+                $name = (string) ($row['name'] ?? '');
+                $expires = (string) $row['expires_on'];
+                $days = (int) $row['days_left'];
+                $active = $days >= 0;
+            ?>
+              <div class="table-row student-cols row-with-actions">
+                <span class="cell-main">
+                  <b><?= e($name !== '' ? $name : 'Belum login') ?></b>
+                  <small class="show-sm"><?= e($email) ?></small>
+                </span>
+                <span class="hide-sm truncate" title="<?= e($email) ?>"><?= e($email) ?></span>
+                <span>
+                  <?php if ($active && $days <= 7): ?>
+                    <em class="badge badge-working">Aktif</em>
+                  <?php elseif ($active): ?>
+                    <em class="badge badge-published">Aktif</em>
+                  <?php else: ?>
+                    <em class="badge badge-closed">Kadaluarsa</em>
+                  <?php endif; ?>
+                </span>
+                <span class="hide-sm"><?= e(format_date_id($expires)) ?></span>
+                <span class="hide-sm <?= $active ? '' : 'text-bad' ?>">
+                  <?= $active ? e($days . ' hari') : e('Lewat ' . abs($days) . ' hari') ?>
+                </span>
+                <span class="row-actions">
+                  <button type="button" class="icon-button" title="Ubah masa berlaku" aria-label="Ubah <?= e($email) ?>"
+                          data-open="form-modal"
+                          data-email="<?= e($email) ?>"
+                          data-name="<?= e($name) ?>"
+                          data-expires="<?= e($expires) ?>"><?= icon('edit', 16) ?></button>
+                  <button type="button" class="icon-button icon-danger" title="Cabut akses" aria-label="Cabut <?= e($email) ?>"
+                          data-open="delete-modal"
+                          data-email="<?= e($email) ?>"><?= icon('trash', 16) ?></button>
+                </span>
+              </div>
+            <?php endforeach; ?>
+          </div>
+        <?php endif; ?>
+      </section>
+    </div>
+  </main>
+</div>
+
+<!-- Modal tambah / ubah akses -->
+<div class="modal-backdrop" id="form-modal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="form-title">
+    <form method="post" action="dashboard.php" class="modal-form">
+      <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+      <input type="hidden" name="action" value="save">
+      <div class="modal-header">
+        <div class="modal-title">
+          <div class="modal-icon"><?= icon('shield', 18) ?></div>
+          <div>
+            <h2 id="form-title">Tambah akses PRO</h2>
+            <p>Email ini bisa memakai fitur PRO sampai tanggal kadaluarsa.</p>
+          </div>
+        </div>
+        <button type="button" class="icon-button" aria-label="Tutup" data-close><?= icon('close', 18) ?></button>
+      </div>
+      <div class="modal-body">
+        <label class="field">
+          <span>Email</span>
+          <input class="plain-input" type="email" name="email" id="field-email" required maxlength="254" autocomplete="off">
+          <small>Gunakan email akun Google pengguna Ulanganku.</small>
+        </label>
+        <label class="field">
+          <span>Nama <small>(opsional)</small></span>
+          <input class="plain-input" type="text" name="name" id="field-name" maxlength="100" autocomplete="off">
+        </label>
+        <label class="field">
+          <span>Tanggal kadaluarsa</span>
+          <input class="plain-input" type="date" name="expires_on" id="field-expires" required value="<?= e($defaultExpiry) ?>">
+        </label>
+        <div class="chip-row">
+          <button type="button" class="chip" data-add-days="30">+30 hari</button>
+          <button type="button" class="chip" data-add-days="180">+6 bulan</button>
+          <button type="button" class="chip" data-add-days="365">+1 tahun</button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline" data-close>Batal</button>
+        <button type="submit" class="btn btn-primary"><?= icon('check', 16) ?> Simpan</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal cabut akses -->
+<div class="modal-backdrop" id="delete-modal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="delete-title">
+    <form method="post" action="dashboard.php" class="modal-form">
+      <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+      <input type="hidden" name="action" value="delete">
+      <input type="hidden" name="email" id="delete-email-input" value="">
+      <div class="modal-header">
+        <div class="modal-title">
+          <div class="modal-icon"><?= icon('trash', 18) ?></div>
+          <div>
+            <h2 id="delete-title">Cabut akses PRO?</h2>
+            <p>Tindakan ini tidak bisa dibatalkan.</p>
+          </div>
+        </div>
+        <button type="button" class="icon-button" aria-label="Tutup" data-close><?= icon('close', 18) ?></button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-text"><b id="delete-email"></b> tidak akan bisa lagi memakai fitur PRO.</p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline" data-close>Batal</button>
+        <button type="submit" class="btn btn-danger">Ya, cabut</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<?php if ($flashOk || $flashErr): ?>
+  <div class="toast" role="status"><?= e($flashOk ?? $flashErr) ?></div>
+<?php endif; ?>
+
+<script src="assets/admin.js" defer></script>
+</body>
+</html>

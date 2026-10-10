@@ -1,0 +1,39 @@
+/* Tambahan khusus panel admin. Tampilan dasar mengikuti style.css dari Ulanganku. */
+[hidden] { display: none !important; }
+
+.brand-mark { width: 29px; height: 29px; }
+.admin-badge {
+  display: inline-flex; align-items: center; margin-left: 2px; padding: 2px 8px; border-radius: 99px;
+  background: var(--brand-soft); color: var(--brand); font-size: 11px; font-weight: 800; letter-spacing: .3px;
+}
+.avatar-fallback { width: 36px; height: 36px; font-size: 13px; }
+.account-card form { margin: 0; }
+.truncate { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.text-bad { color: var(--bad); }
+.search-field { margin: 0; }
+.search-field input {
+  flex: 1; min-width: 0; height: 36px; border: 0; background: transparent; outline: none;
+  color: var(--ink); font: inherit;
+}
+.search-field input::-webkit-search-cancel-button { cursor: pointer; }
+a.tab { text-decoration: none; }
+.modal-form { display: block; }
+.chip-row { display: flex; flex-wrap: wrap; gap: 8px; margin: -4px 0 4px; }
+button.chip { cursor: pointer; font: inherit; }
+button.chip:hover { border-color: var(--brand); color: var(--brand); }
+.login-form { width: 100%; }
+.login-form .field { margin-bottom: 14px; }
+.live-dot { display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 50%; background: var(--ok); }
+.metric-icon svg, .btn svg { flex: none; }
+.modal { width: min(480px, 100%); }
+.modal .field > span small { margin-left: 4px; font-weight: 500; }
+
+/* Pesanan */
+.order-cols { grid-template-columns: minmax(0, 2.2fr) .8fr 1.3fr 1.2fr 150px; }
+.order-cols .row-actions { gap: 6px; }
+.nav-count { margin-left: auto; padding: 1px 8px; border-radius: 99px; background: var(--brand); color: #fff; font-size: 11.5px; font-weight: 800; }
+.main-nav a { position: relative; }
+#pesanan, #akses { scroll-margin-top: 80px; }
+@media (max-width: 720px) {
+  .order-cols { grid-template-columns: minmax(0, 1fr) auto; }
+}
