@@ -46,4 +46,4 @@ Aplikasi Ulanganku cukup mengecek tabel `pro_access` dengan email pengguna yang 
 3. Setelah pembayaran diterima, tekan **Selesai**, pilih durasi akses, maka email pemesan otomatis masuk whitelist PRO.
    Tekan **Batal** jika pembayaran tidak ada. Kode pesanan di WhatsApp sama dengan yang tampil di panel.
 
-Penting: `DATABASE_URL` di project admin harus sama dengan project Ulanganku, kalau tidak pesanan tidak akan muncul.
+**Penting**: `DATABASE_URL` di project admin harus sama dengan project Ulanganku, kalau tidak pesanan tidak akan muncul.
