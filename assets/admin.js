@@ -44,6 +44,20 @@
       if (modal.id === 'done-modal') {
         document.getElementById('done-email').textContent = ds.email || '';
         document.getElementById('done-order-id').value = ds.orderId || '';
+        var planRow = document.getElementById('done-plan-row');
+        var planEl = document.getElementById('done-plan');
+        if (planRow && planEl) {
+          if (ds.plan && ds.plan !== '–') {
+            planEl.textContent = ds.plan;
+            planRow.hidden = false;
+          } else {
+            planRow.hidden = true;
+          }
+        }
+        var daysSelect = document.getElementById('done-days');
+        if (daysSelect && ds.days) {
+          daysSelect.value = ds.days;
+        }
       }
 
       if (modal.id === 'cancel-modal') {
@@ -64,6 +78,11 @@
   document.querySelectorAll('[data-add-days]').forEach(function (chip) {
     chip.addEventListener('click', function () {
       document.getElementById('field-expires').value = daysFromToday(Number(chip.dataset.addDays));
+    });
+  });
+  document.querySelectorAll('[data-set-date]').forEach(function (chip) {
+    chip.addEventListener('click', function () {
+      document.getElementById('field-expires').value = chip.dataset.setDate;
     });
   });
 
