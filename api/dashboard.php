@@ -9,7 +9,18 @@ const OK_MESSAGES = [
     'order_done' => 'Pesanan dikonfirmasi. Akses PRO pengguna sudah aktif.',
     'order_cancel' => 'Pesanan dibatalkan.',
 ];
+const LIFETIME_DATE = '9999-12-31';
 const ORDER_DAYS = [30, 90, 180, 365];
+
+function is_lifetime_date(string $ymd): bool
+{
+    return $ymd >= '2099-01-01';
+}
+
+function format_idr(int $amount): string
+{
+    return 'Rp ' . number_format($amount, 0, ',', '.');
+}
 const ORDER_LABELS = [
     'pending' => 'Belum pilih metode',
     'waiting_payment' => 'Menunggu pembayaran',
@@ -43,9 +54,17 @@ function ensure_schema(): void
         email TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT \'pending\',
         payment_method TEXT,
+        plan_code TEXT,
+        plan_label TEXT,
+        price_idr INT,
+        duration_days INT,
         created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )');
+    db_query('ALTER TABLE pro_orders ADD COLUMN IF NOT EXISTS plan_code TEXT');
+    db_query('ALTER TABLE pro_orders ADD COLUMN IF NOT EXISTS plan_label TEXT');
+    db_query('ALTER TABLE pro_orders ADD COLUMN IF NOT EXISTS price_idr INT');
+    db_query('ALTER TABLE pro_orders ADD COLUMN IF NOT EXISTS duration_days INT');
     db_query('CREATE TABLE IF NOT EXISTS pro_access (
         email TEXT PRIMARY KEY,
         name TEXT NOT NULL DEFAULT \'\',
@@ -105,27 +124,52 @@ function read_order_id(): string
 function complete_order(): void
 {
     $id = read_order_id();
-    $days = (int) ($_POST['days'] ?? 0);
-    if (!in_array($days, ORDER_DAYS, true)) {
-        throw new InvalidArgumentException('invalid_days');
-    }
+    $rawDays = trim((string) ($_POST['days'] ?? ''));
     $today = "(now() AT TIME ZONE 'Asia/Jakarta')::date";
-    $rows = db_query(
-        "WITH o AS (
-            UPDATE pro_orders SET status = 'done', updated_at = now()
-             WHERE id = $1 AND status IN ('pending', 'waiting_payment')
-         RETURNING email
-         )
-         INSERT INTO pro_access (email, name, expires_on)
-         SELECT o.email,
-                COALESCE((SELECT name FROM users WHERE lower(email) = o.email ORDER BY created_at DESC LIMIT 1), ''),
-                {$today} + $2::int
-           FROM o
-         ON CONFLICT (email) DO UPDATE
-            SET expires_on = GREATEST(pro_access.expires_on, {$today}) + $2::int, updated_at = now()
-         RETURNING email",
-        [$id, $days]
-    );
+
+    if ($rawDays === 'lifetime') {
+        $rows = db_query(
+            "WITH o AS (
+                UPDATE pro_orders SET status = 'done', updated_at = now()
+                 WHERE id = $1 AND status IN ('pending', 'waiting_payment')
+             RETURNING email
+             )
+             INSERT INTO pro_access (email, name, expires_on)
+             SELECT o.email,
+                    COALESCE((SELECT name FROM users WHERE lower(email) = o.email ORDER BY created_at DESC LIMIT 1), ''),
+                    DATE '" . LIFETIME_DATE . "'
+               FROM o
+             ON CONFLICT (email) DO UPDATE
+                SET expires_on = DATE '" . LIFETIME_DATE . "', updated_at = now()
+             RETURNING email",
+            [$id]
+        );
+    } else {
+        $days = (int) $rawDays;
+        if (!in_array($days, ORDER_DAYS, true)) {
+            throw new InvalidArgumentException('invalid_days');
+        }
+        $rows = db_query(
+            "WITH o AS (
+                UPDATE pro_orders SET status = 'done', updated_at = now()
+                 WHERE id = $1 AND status IN ('pending', 'waiting_payment')
+             RETURNING email
+             )
+             INSERT INTO pro_access (email, name, expires_on)
+             SELECT o.email,
+                    COALESCE((SELECT name FROM users WHERE lower(email) = o.email ORDER BY created_at DESC LIMIT 1), ''),
+                    {$today} + $2::int
+               FROM o
+             ON CONFLICT (email) DO UPDATE
+                SET expires_on = CASE
+                        WHEN pro_access.expires_on >= DATE '2099-01-01' THEN pro_access.expires_on
+                        ELSE GREATEST(pro_access.expires_on, {$today}) + $2::int
+                    END,
+                    updated_at = now()
+             RETURNING email",
+            [$id, $days]
+        );
+    }
     if (!$rows) {
         throw new InvalidArgumentException('order_inactive');
     }
@@ -239,6 +283,7 @@ try {
     }
     $orders = db_query(
         "SELECT o.id, o.email, o.status, o.payment_method,
+                o.plan_code, o.plan_label, o.price_idr, o.duration_days,
                 COALESCE(NULLIF(u.name, ''), '') AS name,
                 to_char(o.created_at AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD') AS d,
                 to_char(o.created_at AT TIME ZONE 'Asia/Jakarta', 'HH24:MI') AS t
@@ -414,7 +459,7 @@ $tabBase = ['q' => $q, 'orders' => $ordersTab];
         <?php else: ?>
           <div class="table">
             <div class="table-row table-head order-cols">
-              <span>Pemesan</span><span>Metode</span><span>Status</span><span>Waktu</span><span></span>
+              <span>Pemesan</span><span>Paket</span><span>Metode</span><span>Status</span><span>Waktu</span><span></span>
             </div>
             <?php foreach ($orders as $order):
                 $oid = (string) $order['id'];
@@ -422,6 +467,16 @@ $tabBase = ['q' => $q, 'orders' => $ordersTab];
                 $oEmail = (string) $order['email'];
                 $oName = (string) ($order['name'] ?? '');
                 $oMethod = (string) ($order['payment_method'] ?? '');
+                $oPlanCode = (string) ($order['plan_code'] ?? '');
+                $oPlanLabel = (string) ($order['plan_label'] ?? '');
+                $oPrice = isset($order['price_idr']) && $order['price_idr'] !== null ? (int) $order['price_idr'] : null;
+                $oDurationDays = isset($order['duration_days']) && $order['duration_days'] !== null ? (int) $order['duration_days'] : null;
+                $oPlanSummary = $oPlanLabel !== ''
+                    ? ($oPrice !== null ? $oPlanLabel . ' (' . format_idr($oPrice) . ')' : $oPlanLabel)
+                    : '–';
+                $oDefaultDays = $oPlanCode === 'lifetime'
+                    ? 'lifetime'
+                    : ($oDurationDays !== null && in_array($oDurationDays, ORDER_DAYS, true) ? (string) $oDurationDays : '30');
                 $oActive = in_array($ost, ['pending', 'waiting_payment'], true);
                 $oBadge = $ost === 'done' ? 'badge-published' : ($ost === 'cancelled' ? 'badge-closed' : 'badge-working');
                 $oLabel = ORDER_LABELS[$ost] ?? $ost;
@@ -430,7 +485,11 @@ $tabBase = ['q' => $q, 'orders' => $ordersTab];
                 <span class="cell-main">
                   <b><?= e($oName !== '' ? $oName : $oEmail) ?></b>
                   <small class="truncate"><?= e($oName !== '' ? $oEmail . ' · ' : '') ?>Kode <?= e(strtoupper(substr($oid, 0, 8))) ?></small>
-                  <small class="show-sm"><?= e(($oMethod !== '' ? $oMethod : 'Metode belum dipilih') . ' · ' . $oLabel) ?></small>
+                  <small class="show-sm"><?= e(($oPlanLabel !== '' ? $oPlanSummary . ' · ' : '') . ($oMethod !== '' ? $oMethod : 'Metode belum dipilih') . ' · ' . $oLabel) ?></small>
+                </span>
+                <span class="hide-sm cell-main">
+                  <b><?= e($oPlanLabel !== '' ? $oPlanLabel : '–') ?></b>
+                  <?php if ($oPrice !== null): ?><small><?= e(format_idr($oPrice)) ?></small><?php endif; ?>
                 </span>
                 <span class="hide-sm"><?= e($oMethod !== '' ? $oMethod : '–') ?></span>
                 <span class="hide-sm"><em class="badge <?= e($oBadge) ?>"><?= e($oLabel) ?></em></span>
@@ -438,7 +497,10 @@ $tabBase = ['q' => $q, 'orders' => $ordersTab];
                 <span class="row-actions">
                   <?php if ($oActive): ?>
                     <button type="button" class="btn btn-primary btn-sm" data-open="done-modal"
-                            data-order-id="<?= e($oid) ?>" data-email="<?= e($oEmail) ?>">Selesai</button>
+                            data-order-id="<?= e($oid) ?>"
+                            data-email="<?= e($oEmail) ?>"
+                            data-plan="<?= e($oPlanSummary) ?>"
+                            data-days="<?= e($oDefaultDays) ?>">Selesai</button>
                     <button type="button" class="btn btn-outline btn-sm" data-open="cancel-modal"
                             data-order-id="<?= e($oid) ?>" data-email="<?= e($oEmail) ?>">Batal</button>
                   <?php endif; ?>
@@ -487,7 +549,8 @@ $tabBase = ['q' => $q, 'orders' => $ordersTab];
                 $name = (string) ($row['name'] ?? '');
                 $expires = (string) $row['expires_on'];
                 $days = (int) $row['days_left'];
-                $active = $days >= 0;
+                $lifetime = is_lifetime_date($expires);
+                $active = $lifetime || $days >= 0;
             ?>
               <div class="table-row student-cols row-with-actions">
                 <span class="cell-main">
@@ -496,7 +559,9 @@ $tabBase = ['q' => $q, 'orders' => $ordersTab];
                 </span>
                 <span class="hide-sm truncate" title="<?= e($email) ?>"><?= e($email) ?></span>
                 <span>
-                  <?php if ($active && $days <= 7): ?>
+                  <?php if ($lifetime): ?>
+                    <em class="badge badge-published">Selamanya</em>
+                  <?php elseif ($active && $days <= 7): ?>
                     <em class="badge badge-working">Aktif</em>
                   <?php elseif ($active): ?>
                     <em class="badge badge-published">Aktif</em>
@@ -504,9 +569,9 @@ $tabBase = ['q' => $q, 'orders' => $ordersTab];
                     <em class="badge badge-closed">Kadaluarsa</em>
                   <?php endif; ?>
                 </span>
-                <span class="hide-sm"><?= e(format_date_id($expires)) ?></span>
+                <span class="hide-sm"><?= $lifetime ? 'Selamanya' : e(format_date_id($expires)) ?></span>
                 <span class="hide-sm <?= $active ? '' : 'text-bad' ?>">
-                  <?= $active ? e($days . ' hari') : e('Lewat ' . abs($days) . ' hari') ?>
+                  <?= $lifetime ? 'Selamanya' : ($active ? e($days . ' hari') : e('Lewat ' . abs($days) . ' hari')) ?>
                 </span>
                 <span class="row-actions">
                   <button type="button" class="icon-button" title="Ubah masa berlaku" aria-label="Ubah <?= e($email) ?>"
@@ -558,9 +623,10 @@ $tabBase = ['q' => $q, 'orders' => $ordersTab];
           <input class="plain-input" type="date" name="expires_on" id="field-expires" required value="<?= e($defaultExpiry) ?>">
         </label>
         <div class="chip-row">
-          <button type="button" class="chip" data-add-days="30">+30 hari</button>
-          <button type="button" class="chip" data-add-days="180">+6 bulan</button>
+          <button type="button" class="chip" data-add-days="30">+1 bulan</button>
+          <button type="button" class="chip" data-add-days="90">+3 bulan</button>
           <button type="button" class="chip" data-add-days="365">+1 tahun</button>
+          <button type="button" class="chip" data-set-date="<?= e(LIFETIME_DATE) ?>">Selamanya</button>
         </div>
       </div>
       <div class="modal-footer">
@@ -590,15 +656,17 @@ $tabBase = ['q' => $q, 'orders' => $ordersTab];
       </div>
       <div class="modal-body">
         <p class="modal-text">Akses PRO akan diaktifkan untuk <b id="done-email"></b>.</p>
+        <p class="modal-text" id="done-plan-row" hidden style="margin-top:6px">Paket dipilih: <b id="done-plan"></b></p>
         <label class="field" style="margin-top:14px">
           <span>Durasi akses PRO</span>
-          <select class="select" name="days">
-            <option value="30" selected>30 hari</option>
-            <option value="90">3 bulan (90 hari)</option>
+          <select class="select" name="days" id="done-days">
+            <option value="30" selected>Pro 1 Bulan (30 hari)</option>
+            <option value="90">Pro 3 Bulan (90 hari)</option>
             <option value="180">6 bulan (180 hari)</option>
             <option value="365">1 tahun (365 hari)</option>
+            <option value="lifetime">Pro Selamanya (Lifetime)</option>
           </select>
-          <small>Jika email sudah punya PRO aktif, durasi ditambahkan dari tanggal kadaluarsa saat ini.</small>
+          <small>Durasi otomatis menyesuaikan paket pesanan. Jika email sudah punya PRO aktif, durasi ditambahkan dari tanggal kadaluarsa saat ini.</small>
         </label>
       </div>
       <div class="modal-footer">

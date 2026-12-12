@@ -29,7 +29,7 @@ button.chip:hover { border-color: var(--brand); color: var(--brand); }
 .modal .field > span small { margin-left: 4px; font-weight: 500; }
 
 /* Pesanan */
-.order-cols { grid-template-columns: minmax(0, 2.2fr) .8fr 1.3fr 1.2fr 150px; }
+.order-cols { grid-template-columns: minmax(0, 2fr) 1.2fr .75fr 1.2fr 1.15fr 150px; }
 .order-cols .row-actions { gap: 6px; }
 .nav-count { margin-left: auto; padding: 1px 8px; border-radius: 99px; background: var(--brand); color: #fff; font-size: 11.5px; font-weight: 800; }
 .main-nav a { position: relative; }
