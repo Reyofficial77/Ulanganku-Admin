@@ -10,6 +10,9 @@
 .account-card form { margin: 0; }
 .truncate { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .text-bad { color: var(--bad); }
+.mt-xs { margin-top: 6px; }
+.mt-sm { margin-top: 10px; }
+.mt-md { margin-top: 14px; }
 .search-field { margin: 0; }
 .search-field input {
   flex: 1; min-width: 0; height: 36px; border: 0; background: transparent; outline: none;
@@ -26,14 +29,70 @@ button.chip:hover { border-color: var(--brand); color: var(--brand); }
 .live-dot { display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 50%; background: var(--ok); }
 .metric-icon svg, .btn svg { flex: none; }
 .modal { width: min(480px, 100%); }
+.modal-wide { width: min(620px, 100%); }
 .modal .field > span small { margin-left: 4px; font-weight: 500; }
 
-/* Pesanan */
-.order-cols { grid-template-columns: minmax(0, 2fr) 1.2fr .75fr 1.2fr 1.15fr 150px; }
-.order-cols .row-actions { gap: 6px; }
+.textarea {
+  height: auto;
+  min-height: 78px;
+  padding: 10px 12px;
+  resize: vertical;
+  font: inherit;
+  line-height: 1.5;
+}
+.field-row { display: grid; grid-template-columns: 140px 1fr; gap: 12px; }
+.school-fields {
+  margin-bottom: 16px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+.school-fields .field:last-child { margin-bottom: 0; }
+.checkbox-field {
+  display: flex; align-items: flex-start; gap: 10px;
+  font-size: 13px; line-height: 1.5; color: var(--ink); cursor: pointer;
+}
+.checkbox-field input[type="checkbox"] { margin-top: 3px; accent-color: var(--brand); }
+.inline-submit { display: flex; justify-content: flex-end; margin-top: -6px; }
+
+/* Meta & tier badges */
+.meta-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 3px; font-size: 12px; color: var(--muted); }
+.meta-line span { display: inline-flex; align-items: center; gap: 4px; }
+.phone-link { display: inline-flex; align-items: center; gap: 4px; color: var(--brand); font-weight: 600; text-decoration: none; }
+.phone-link:hover { text-decoration: underline; }
+.tier-pill {
+  display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 99px;
+  background: var(--bg); border: 1px solid var(--line); color: var(--muted);
+  font-style: normal; font-size: 11px; font-weight: 700;
+}
+.tier-pill-school { background: var(--brand-soft); border-color: transparent; color: var(--brand); }
+.seat-meter { font-weight: 700; color: var(--ink); font-size: 13.5px; }
+
+/* Pesanan & Paket Sekolah */
+.order-cols { grid-template-columns: minmax(0, 2.1fr) 1.35fr .7fr 1.15fr 1.1fr 150px; }
+.school-cols { grid-template-columns: minmax(0, 2fr) 1.5fr .95fr .85fr 1.05fr 165px; }
+.order-cols .row-actions, .school-cols .row-actions { gap: 6px; }
 .nav-count { margin-left: auto; padding: 1px 8px; border-radius: 99px; background: var(--brand); color: #fff; font-size: 11.5px; font-weight: 800; }
+.nav-count-muted { background: var(--brand-soft); color: var(--brand); }
 .main-nav a { position: relative; }
-#pesanan, #akses { scroll-margin-top: 80px; }
+#pesanan, #sekolah, #akses { scroll-margin-top: 80px; }
+
+/* Daftar anggota Paket Sekolah */
+.member-section { border-top: 1px solid var(--line); padding-top: 14px; }
+.member-heading { font-size: 13px; font-weight: 800; color: var(--ink); margin-bottom: 10px; }
+.member-list { display: flex; flex-direction: column; gap: 8px; max-height: 280px; overflow-y: auto; }
+.member-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg);
+}
+.member-info { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.member-info strong { font-size: 13.5px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.member-info small { font-size: 12px; color: var(--muted); }
+.member-item form { margin: 0; flex: none; }
+.empty-members { font-size: 13px; color: var(--muted); padding: 12px; border: 1px dashed var(--line-strong); border-radius: var(--radius); text-align: center; }
+
 @media (max-width: 720px) {
-  .order-cols { grid-template-columns: minmax(0, 1fr) auto; }
+  .order-cols, .school-cols { grid-template-columns: minmax(0, 1fr) auto; }
+  .field-row { grid-template-columns: 1fr; }
 }

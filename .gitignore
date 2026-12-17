@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+Node_Modules/
+vendor/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Vercel, build & cache
+.vercel/
+.cache/
+dist/
+build/
+
+# Logs & OS files
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+.DS_Store
+Thumbs.db
+
+# Local git backups & generated patches
+.git.bak-old/
+*.patch
