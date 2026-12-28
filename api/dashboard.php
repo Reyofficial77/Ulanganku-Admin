@@ -11,6 +11,11 @@ if (($_GET['section'] ?? '') === 'discounts') {
     require __DIR__ . '/discounts.php';
     exit;
 }
+if (($_GET['section'] ?? '') === 'ai') {
+    define('ADMIN_DASHBOARD_SECTION', true);
+    require __DIR__ . '/ai-admin.php';
+    exit;
+}
 send_security_headers();
 $admin = require_admin();
 

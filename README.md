@@ -19,6 +19,8 @@ Runtime PHP Vercel hanya mengenali file di folder `api/`, jadi halaman PHP ditar
 | `ADMIN_USERNAME` | Username admin (Secret) |
 | `ADMIN_PASSWORD` | Password admin, minimal 16 karakter acak (Secret) |
 | `DATABASE_URL` | Sama dengan Ulanganku (Neon) |
+| `ALT_DATABASE_URL` | Database yang sama dengan Work untuk iklan dan announcement |
+| `AI_DATABASE_URL` | Database AI yang sama dengan Work untuk diskon, promo, dan kredit |
 
 ## Deploy
 1. Buat project baru di Vercel, lalu import folder/repo ini.
@@ -47,3 +49,10 @@ Aplikasi Ulanganku cukup mengecek tabel `pro_access` dengan email pengguna yang 
    Tekan **Batal** jika pembayaran tidak ada. Kode pesanan di WhatsApp sama dengan yang tampil di panel.
 
 **Penting**: `DATABASE_URL` di project admin harus sama dengan project Ulanganku, kalau tidak pesanan tidak akan muncul.
+
+## Iklan, announcement, diskon, dan kredit AI
+
+- Buka **Iklan & Announcement** untuk menambah konten Markdown, banner HTTPS, kategori, dan jadwal. Panel dan Work harus memakai `ALT_DATABASE_URL` yang sama. Jalankan `dashboard-notices-schema.sql` dari repo Work pada database ALT.
+- Buka **Diskon PRO** untuk mengatur diskon otomatis dan kode promo. Jalankan `discount-schema.sql` dan `promo-code-schema.sql` dari repo Work pada `AI_DATABASE_URL` yang dipakai kedua aplikasi.
+- Buka **AI & Kredit** untuk mengisi harga rupiah dan mengaktifkan paket top up. Paket tanpa harga atau yang nonaktif tidak muncul untuk pengguna. Jalankan `ai-schema.sql` pada database AI terlebih dahulu.
+- Pesanan kredit yang pending dapat dikonfirmasi di **AI & Kredit** setelah pembayaran diperiksa. Tindakan ini menambahkan saldo pengguna melalui fungsi database `ai_confirm_topup`.
