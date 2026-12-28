@@ -59,6 +59,14 @@ function order_ai_query(string $sql, array $params = []): array
     return db_query($sql, $params, 'AI_DATABASE_URL');
 }
 
+function order_credit_database_help(): string
+{
+    if (trim((string) getenv('AI_DATABASE_URL')) === '') {
+        return 'AI_DATABASE_URL belum diatur pada environment Ulanganku Admin.';
+    }
+    return 'Pesanan kredit belum dapat dimuat. Jalankan ai-schema.sql dan ai-admin-schema.sql pada AI_DATABASE_URL.';
+}
+
 function order_received_at(): string
 {
     $raw = trim((string) ($_POST['received_at'] ?? ''));
