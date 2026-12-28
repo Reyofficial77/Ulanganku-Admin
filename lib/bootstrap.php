@@ -169,14 +169,33 @@ function db_query(string $sql, array $params = [], string $envKey = 'DATABASE_UR
 
     if ($body === false) {
         error_log('DB network error: ' . $error);
-        throw new RuntimeException('Tidak dapat terhubung ke database.');
+        throw new RuntimeException('db_failure:network');
     }
     $data = json_decode((string) $body, true);
     if ($status >= 400 || !is_array($data)) {
-        error_log('DB query error, HTTP ' . $status);
-        throw new RuntimeException('Query database gagal.');
+        $code = is_array($data) ? ($data['code'] ?? $data['sqlstate'] ?? null) : null;
+        if (!is_string($code) || !preg_match('/^[0-9A-Z]{5}$/D', $code)) {
+            $code = preg_match('/(?:SQLSTATE\s*[=: ]\s*|"(?:code|sqlstate)"\s*:\s*")([0-9A-Z]{5})/i', (string) $body, $match)
+                ? strtoupper($match[1]) : 'HTTP_' . $status;
+        }
+        error_log('DB query failed (' . $code . '), HTTP ' . $status);
+        throw new RuntimeException('db_failure:' . $code);
     }
     return $data['rows'] ?? [];
+}
+
+function database_error_help(Throwable $error, string $database, string $migration): string
+{
+    $code = 'unknown';
+    if (preg_match('/^db_failure:([0-9A-Z_]+)$/iD', $error->getMessage(), $match)) $code = strtoupper($match[1]);
+    if (in_array($code, ['42P01','42703','42883'], true)) {
+        return "Koneksi ke {$database} berhasil, tetapi schema belum lengkap. Jalankan {$migration} pada database tersebut.";
+    }
+    if ($code === '42501') return "Koneksi ke {$database} berhasil, tetapi role database tidak memiliki izin untuk operasi ini.";
+    if (in_array($code, ['28P01','3D000'], true)) return "Koneksi ke {$database} ditolak oleh PostgreSQL. Periksa kredensial, nama database, dan role pada URL tersebut.";
+    if ($code === 'network') return "Admin tidak dapat menjangkau {$database}. Periksa status endpoint dan akses jaringan dari deployment.";
+    if (str_starts_with($code, 'HTTP_')) return "Endpoint database {$database} menolak query (HTTP " . substr($code, 5) . '). Periksa konfigurasi endpoint Neon dan lihat log fungsi Admin.';
+    return "Query ke {$database} gagal. Lihat log fungsi Admin untuk kode error database.";
 }
 
 function like_escape(string $value): string

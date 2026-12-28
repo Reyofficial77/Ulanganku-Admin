@@ -27,7 +27,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = $e->getMessage();
     } catch (Throwable $e) {
         error_log('Discount update failed.');
-        $error = discount_database_help();
+        $error = discount_database_help($e);
     }
 }
 $tab = (($_GET['tab'] ?? '') === 'codes' || in_array($_POST['action'] ?? '', ['save_promo','disable_promo'], true)) ? 'codes' : 'automatic';
@@ -47,7 +47,7 @@ try {
     }
     $audit = discount_db("SELECT actor,plan_code,action,created_at FROM pro_discount_audit ORDER BY created_at DESC LIMIT 30");
 } catch (Throwable $e) {
-    $error = $error ?: discount_database_help();
+    $error = $error ?: discount_database_help($e);
 }
 $byPlan = [];
 foreach ($rules as $rule) $byPlan[$rule['plan_code']] = $rule;

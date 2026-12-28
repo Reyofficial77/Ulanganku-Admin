@@ -17,11 +17,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         else throw new InvalidArgumentException('Aksi tidak valid.');
         redirect('/dashboard?section=notices&tab=' . $type . '&saved=1');
     } catch (InvalidArgumentException $ex) { $error = $ex->getMessage(); }
-    catch (Throwable $ex) { $error = notice_database_help(); error_log('Notice save failed.'); }
+    catch (Throwable $ex) { $error = notice_database_help($ex); error_log('Notice save failed.'); }
 }
 $items = [];
 try { $items = list_notices($type); }
-catch (Throwable $ex) { $error = $error ?: notice_database_help(); }
+catch (Throwable $ex) { $error = $error ?: notice_database_help($ex); }
 $edit = [];
 foreach ($items as $item) if ($item['id'] === ($_GET['edit'] ?? '')) $edit = $item;
 $active = in_array($edit['active'] ?? false, [true,'t','true','1',1], true);

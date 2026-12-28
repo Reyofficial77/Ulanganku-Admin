@@ -10,11 +10,12 @@ function notice_query(string $sql, array $params = []): array
     throw new RuntimeException('Database ALT belum dikonfigurasi.');
 }
 
-function notice_database_help(): string
+function notice_database_help(?Throwable $error = null): string
 {
     foreach (['ALT_DATABASE_URL','ALT_POSTGRES_URL','DATABASE_URL_ALT'] as $key) {
         if (trim((string) getenv($key)) !== '') {
-            return 'Database iklan dan announcement belum dapat diakses. Pastikan database ALT tersedia dan jalankan dashboard-notices-schema.sql pada database tersebut.';
+            return $error ? database_error_help($error, 'database ALT', 'dashboard-notices-schema.sql')
+                : 'Database ALT belum dapat diakses. Periksa log fungsi Admin untuk kode error query.';
         }
     }
     return 'ALT_DATABASE_URL belum diatur. Tambahkan URL database ALT pada environment Ulanganku Admin.';
