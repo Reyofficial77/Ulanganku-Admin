@@ -2,6 +2,14 @@
 declare(strict_types=1);
 if (realpath(__FILE__) === realpath($_SERVER['SCRIPT_FILENAME'] ?? '')) { http_response_code(404); exit; }
 
+function notice_query(string $sql, array $params = []): array
+{
+    foreach (['ALT_DATABASE_URL','ALT_POSTGRES_URL','DATABASE_URL_ALT'] as $key) {
+        if (trim((string) getenv($key)) !== '') return db_query($sql, $params, $key);
+    }
+    throw new RuntimeException('Database ALT belum dikonfigurasi.');
+}
+
 function notice_date(string $value): ?string
 {
     if ($value === '') return null;
@@ -51,12 +59,12 @@ function save_notice(array $post): void
     }
     $column = $type === 'ad' ? 'image_url' : 'severity';
     if ($id === '') {
-        db_query("INSERT INTO {$table}(title,body,active,starts_at,ends_at,{$column})
-          VALUES (\$1,\$2,\$3::boolean,\$4::timestamptz,\$5::timestamptz,\$6)", [$title,$body,$active,$start,$end,$extra], 'AI_DATABASE_URL');
+        notice_query("INSERT INTO {$table}(title,body,active,starts_at,ends_at,{$column})
+          VALUES (\$1,\$2,\$3::boolean,\$4::timestamptz,\$5::timestamptz,\$6)", [$title,$body,$active,$start,$end,$extra]);
     } else {
-        $rows = db_query("UPDATE {$table} SET title=\$2,body=\$3,active=\$4::boolean,
+        $rows = notice_query("UPDATE {$table} SET title=\$2,body=\$3,active=\$4::boolean,
           starts_at=\$5::timestamptz,ends_at=\$6::timestamptz,{$column}=\$7,updated_at=now()
-          WHERE id=\$1::uuid RETURNING id", [notice_id($id),$title,$body,$active,$start,$end,$extra], 'AI_DATABASE_URL');
+          WHERE id=\$1::uuid RETURNING id", [notice_id($id),$title,$body,$active,$start,$end,$extra]);
         if (!$rows) throw new InvalidArgumentException('Konten tidak ditemukan.');
     }
 }
@@ -64,15 +72,15 @@ function save_notice(array $post): void
 function disable_notice(string $type, string $id): void
 {
     $table = notice_table($type);
-    $rows = db_query("UPDATE {$table} SET active=false,updated_at=now() WHERE id=\$1::uuid RETURNING id",
-      [notice_id($id)], 'AI_DATABASE_URL');
+    $rows = notice_query("UPDATE {$table} SET active=false,updated_at=now() WHERE id=\$1::uuid RETURNING id",
+      [notice_id($id)]);
     if (!$rows) throw new InvalidArgumentException('Konten tidak ditemukan.');
 }
 
 function list_notices(string $type): array
 {
     $table = notice_table($type);
-    return db_query("SELECT *, to_char(starts_at AT TIME ZONE 'Asia/Jakarta','YYYY-MM-DD\"T\"HH24:MI') AS start_local,
+    return notice_query("SELECT *, to_char(starts_at AT TIME ZONE 'Asia/Jakarta','YYYY-MM-DD\"T\"HH24:MI') AS start_local,
       to_char(ends_at AT TIME ZONE 'Asia/Jakarta','YYYY-MM-DD\"T\"HH24:MI') AS end_local
-      FROM {$table} ORDER BY updated_at DESC", [], 'AI_DATABASE_URL');
+      FROM {$table} ORDER BY updated_at DESC", []);
 }

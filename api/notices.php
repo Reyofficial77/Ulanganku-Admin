@@ -21,7 +21,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 $items = [];
 try { $items = list_notices($type); }
-catch (Throwable $ex) { $error = $error ?: 'Data belum tersedia. Periksa AI_DATABASE_URL dan ai-schema.sql.'; }
+catch (Throwable $ex) { $error = $error ?: 'Data belum tersedia. Periksa ALT_DATABASE_URL dan dashboard-notices-schema.sql.'; }
 $edit = [];
 foreach ($items as $item) if ($item['id'] === ($_GET['edit'] ?? '')) $edit = $item;
 $active = in_array($edit['active'] ?? false, [true,'t','true','1',1], true);
