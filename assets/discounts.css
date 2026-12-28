@@ -1,7 +1,14 @@
-:root{font-family:system-ui,sans-serif;color:#17243a;background:#f4f7fb}
-*{box-sizing:border-box}body{margin:0}.discount-shell{max-width:760px;margin:auto;padding:24px 16px 60px}
-section{background:white;border:1px solid #dce4ee;border-radius:14px;padding:20px;margin:18px 0}
-h1,h2,h3{line-height:1.2}p{line-height:1.5}a{color:#1767ad}form{display:grid;gap:12px;margin:12px 0}
-label{display:grid;gap:6px;font-weight:600}input,select,button{font:inherit;border:1px solid #c7d2e0;border-radius:8px;padding:9px}
-button{background:#1767ad;color:white;border:0;cursor:pointer}button:hover{background:#12558f}.check{display:flex;align-items:center}
-article{border-top:1px solid #dce4ee;padding:12px 0}.error{color:#a52520}.success{color:#197340}
+.discount-tabs { margin-bottom: 20px; }
+.discount-page .panel > h2 { margin-bottom: 14px; }
+.discount-page .panel > p { color: var(--muted); line-height: 1.5; }
+.discount-page .panel > form { max-width: 480px; margin-bottom: 18px; }
+.discount-page .panel .field { margin-bottom: 12px; font-size: 13px; font-weight: 700; }
+.discount-page .panel .field .plain-input,
+.discount-page .panel .field .select { width: 100%; }
+.discount-page .discount-check { display: flex; align-items: center; gap: 8px; margin: 12px 0; }
+.discount-page .panel article { padding: 14px 0; border-top: 1px solid var(--line); }
+.discount-page .panel article form { display: inline-block; margin-left: 8px; }
+.discount-page .panel article p { color: var(--muted); margin: 5px 0; }
+.discount-page .panel a { color: var(--brand); }
+.discount-page .error { color: var(--bad); }
+.discount-page .success { color: var(--brand); }
