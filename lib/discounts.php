@@ -21,31 +21,16 @@ const DISCOUNT_PLANS = [
 
 function discount_db(string $sql, array $params = []): array
 {
-    $connection = env_required('AI_DATABASE_URL');
-    $host = parse_url($connection, PHP_URL_HOST);
-    if (!is_string($host) || $host === '') throw new RuntimeException('AI_DATABASE_URL tidak valid.');
-    $ch = curl_init('https://' . str_replace('-pooler', '', $host) . '/sql');
-    curl_setopt_array($ch, [
-        CURLOPT_POST => true,
-        CURLOPT_POSTFIELDS => json_encode(['query' => $sql, 'params' => array_values($params)], JSON_THROW_ON_ERROR),
-        CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Neon-Connection-String: ' . $connection],
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_TIMEOUT => 20,
-    ]);
-    $body = curl_exec($ch);
-    $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-    curl_close($ch);
-    $data = is_string($body) ? json_decode($body, true) : null;
-    if ($status >= 400 || !is_array($data)) throw new RuntimeException('Query diskon gagal.');
-    return $data['rows'] ?? [];
+    return db_query($sql, $params, 'AI_DATABASE_URL');
 }
 
-function discount_database_help(): string
+function discount_database_help(?Throwable $error = null): string
 {
     if (trim((string) getenv('AI_DATABASE_URL')) === '') {
         return 'AI_DATABASE_URL belum diatur. Tambahkan URL database AI pada environment Ulanganku Admin.';
     }
-    return 'Database diskon belum dapat diakses. Pastikan AI_DATABASE_URL tersedia dan jalankan discount-schema.sql pada database AI.';
+    return $error ? database_error_help($error, 'database AI', 'discount-schema.sql atau promo-code-schema.sql')
+        : 'Database AI belum dapat diakses. Periksa log fungsi Admin untuk kode error query.';
 }
 
 function discount_date(mixed $value): ?string

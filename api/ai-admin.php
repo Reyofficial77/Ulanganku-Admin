@@ -3,12 +3,13 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/bootstrap.php';
 require_once __DIR__ . '/../lib/discounts.php';
 
-function ai_admin_database_help(): string
+function ai_admin_database_help(?Throwable $error = null): string
 {
     if (trim((string) getenv('AI_DATABASE_URL')) === '') {
         return 'AI_DATABASE_URL belum diatur. Tambahkan URL database AI yang sama dengan Ulanganku Work.';
     }
-    return 'Database AI belum dapat diakses. Pastikan AI_DATABASE_URL sama dengan Work dan jalankan ai-schema.sql pada database tersebut.';
+    return $error ? database_error_help($error, 'database AI', 'ai-schema.sql')
+        : 'Database AI belum dapat diakses. Periksa log fungsi Admin untuk kode error query.';
 }
 
 if (!defined('ADMIN_DASHBOARD_SECTION') && $_SERVER['REQUEST_METHOD'] === 'GET') {
@@ -57,7 +58,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = $ex->getMessage();
     } catch (Throwable $ex) {
         error_log('AI admin update failed.');
-        $error = ai_admin_database_help();
+        $error = ai_admin_database_help($ex);
     }
 }
 
@@ -68,7 +69,7 @@ try {
     $orders = discount_db("SELECT id,email,plan_code,credits,price_idr,status,created_at,
       created_at + interval '30 minutes' AS expires_at FROM ai_topup_orders ORDER BY created_at DESC LIMIT 100");
 } catch (Throwable $ex) {
-    $error = $error ?: ai_admin_database_help();
+    $error = $error ?: ai_admin_database_help($ex);
 }
 $orderCounts = ['active' => 0];
 $activeSection = 'ai';
