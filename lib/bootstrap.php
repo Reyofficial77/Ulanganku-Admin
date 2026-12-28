@@ -145,9 +145,9 @@ function verify_csrf(): void
  * Jalankan query dengan placeholder $1, $2, ... memakai DATABASE_URL yang sama
  * dengan Ulanganku. Nilai selalu dikirim sebagai parameter, bukan disisipkan ke SQL.
  */
-function db_query(string $sql, array $params = []): array
+function db_query(string $sql, array $params = [], string $envKey = 'DATABASE_URL'): array
 {
-    $connection = env_required('DATABASE_URL');
+    $connection = env_required($envKey);
     $host = parse_url($connection, PHP_URL_HOST);
     if (!is_string($host) || $host === '') {
         throw new RuntimeException('DATABASE_URL tidak valid.');

@@ -1,0 +1,16 @@
+node_modules/
+vendor/
+.env
+.env.*
+!.env.example
+.vercel/
+.cache/
+dist/
+build/
+*.log
+.DS_Store
+Thumbs.db
+.git.bak*/
+*.patch
+/CLAUDE.md
+/UPDATE.md
