@@ -1,0 +1,7 @@
+:root{font-family:system-ui,sans-serif;color:#17243a;background:#f4f7fb}
+*{box-sizing:border-box}body{margin:0}.discount-shell{max-width:760px;margin:auto;padding:24px 16px 60px}
+section{background:white;border:1px solid #dce4ee;border-radius:14px;padding:20px;margin:18px 0}
+h1,h2,h3{line-height:1.2}p{line-height:1.5}a{color:#1767ad}form{display:grid;gap:12px;margin:12px 0}
+label{display:grid;gap:6px;font-weight:600}input,select,button{font:inherit;border:1px solid #c7d2e0;border-radius:8px;padding:9px}
+button{background:#1767ad;color:white;border:0;cursor:pointer}button:hover{background:#12558f}.check{display:flex;align-items:center}
+article{border-top:1px solid #dce4ee;padding:12px 0}.error{color:#a52520}.success{color:#197340}

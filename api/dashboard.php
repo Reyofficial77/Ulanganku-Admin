@@ -338,6 +338,7 @@ $tabBase = ['q' => $q, 'orders' => $ordersTab];
     <nav class="main-nav" aria-label="Navigasi admin">
       <a href="/dashboard#pesanan"><?= icon('file') ?> Pesanan masuk<?php if ($orderCounts['active'] > 0): ?> <span class="nav-count"><?= $orderCounts['active'] ?></span><?php endif; ?></a>
       <a href="/dashboard#akses" class="active" aria-current="page"><?= icon('shield') ?> Akses PRO</a>
+      <a href="/api/discounts.php"><?= icon('shield') ?> Diskon PRO</a>
     </nav>
 
     <div class="sidebar-spacer"></div>
