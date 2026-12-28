@@ -1,5 +1,6 @@
 <?php
 require __DIR__ . '/../lib/bootstrap.php';
+require __DIR__ . '/../lib/orders.php';
 send_security_headers();
 $admin = require_admin();
 
@@ -32,6 +33,7 @@ const ERR_MESSAGES = [
     'name_long' => 'Nama maksimal 100 karakter.',
     'invalid_date' => 'Tanggal kadaluarsa tidak valid.',
     'invalid_order' => 'Pesanan tidak valid.',
+    'payment_time' => 'Waktu pembayaran harus terverifikasi dalam 30 menit sejak pesanan dibuat dan tidak boleh di masa depan.',
     'order_inactive' => 'Pesanan ini sudah selesai atau dibatalkan.',
     'invalid_days' => 'Durasi akses PRO tidak valid.',
     'action' => 'Aksi tidak dikenal.',
@@ -121,58 +123,83 @@ function read_order_id(): string
  * Tandai pesanan selesai dan aktifkan PRO untuk email pemesan dalam SATU query,
  * jadi tidak mungkin pesanan selesai tetapi aksesnya gagal dibuat.
  */
-function complete_order(): void
+function complete_school_order(string $id, string $admin, string $received): void
+{
+    $today = "(now() AT TIME ZONE 'Asia/Jakarta')::date";
+    $rows = db_query(
+      "WITH eligible AS (
+         SELECT id FROM pro_orders p WHERE id=\$1::uuid AND status IN ('pending','waiting_payment')
+           AND plan_tier='school' AND duration_days > 0 AND max_seats > 0
+           AND \$2::timestamptz >= created_at AND \$2::timestamptz < created_at + interval '30 minutes'
+           AND \$2::timestamptz <= now() FOR UPDATE
+       ), receipt AS (
+         INSERT INTO admin_payment_receipts(order_id,kind,received_at,verified_by)
+         SELECT id,'pro',\$2::timestamptz,\$3 FROM eligible RETURNING order_id
+       ), o AS (
+         UPDATE pro_orders SET status='done',updated_at=now() FROM receipt
+         WHERE pro_orders.id=receipt.order_id
+         RETURNING pro_orders.user_id,lower(pro_orders.email) AS email,pro_orders.plan_code,
+           pro_orders.school_name,pro_orders.max_seats,pro_orders.duration_days
+       ), pa AS (
+         INSERT INTO pro_access(email,name,expires_on,plan_tier,max_seats,school_name)
+         SELECT email,COALESCE((SELECT name FROM users WHERE lower(users.email)=o.email ORDER BY created_at DESC LIMIT 1),''),
+           {$today}+duration_days,'school',max_seats,COALESCE(school_name,'') FROM o
+         ON CONFLICT(email) DO UPDATE SET
+           expires_on=CASE WHEN pro_access.expires_on >= DATE '2099-01-01' THEN pro_access.expires_on
+             ELSE GREATEST(pro_access.expires_on,{$today})+(SELECT duration_days FROM o) END,
+           plan_tier='school',max_seats=EXCLUDED.max_seats,
+           school_name=COALESCE(NULLIF(EXCLUDED.school_name,''),pro_access.school_name),updated_at=now()
+         RETURNING email,expires_on
+       ) INSERT INTO school_plans(owner_user_id,owner_email,school_name,plan_code,max_seats,expires_on)
+         SELECT o.user_id,pa.email,COALESCE(o.school_name,''),COALESCE(o.plan_code,'school_pro_starter_monthly'),o.max_seats,pa.expires_on
+           FROM o JOIN pa ON pa.email=o.email
+         ON CONFLICT(owner_email) DO UPDATE SET
+           owner_user_id=COALESCE(school_plans.owner_user_id,EXCLUDED.owner_user_id),
+           school_name=COALESCE(NULLIF(EXCLUDED.school_name,''),school_plans.school_name),
+           plan_code=EXCLUDED.plan_code,max_seats=EXCLUDED.max_seats,
+           expires_on=GREATEST(school_plans.expires_on,EXCLUDED.expires_on),updated_at=now()
+         RETURNING owner_email", [$id,$received,$admin]);
+    if (!$rows) throw new InvalidArgumentException('payment_time');
+}
+
+function complete_order(string $admin): void
 {
     $id = read_order_id();
+    $received = order_received_at();
+    $tier = db_query("SELECT COALESCE(to_jsonb(o)->>'plan_tier','individual') AS tier FROM pro_orders o WHERE id=\$1::uuid", [$id]);
+    if (($tier[0]['tier'] ?? '') === 'school') {
+        complete_school_order($id, $admin, $received);
+        return;
+    }
     $rawDays = trim((string) ($_POST['days'] ?? ''));
+    if ($rawDays !== 'lifetime' && !in_array((int) $rawDays, ORDER_DAYS, true)) {
+        throw new InvalidArgumentException('invalid_days');
+    }
+    $days = $rawDays === 'lifetime' ? null : (int) $rawDays;
     $today = "(now() AT TIME ZONE 'Asia/Jakarta')::date";
-
-    if ($rawDays === 'lifetime') {
-        $rows = db_query(
-            "WITH o AS (
-                UPDATE pro_orders SET status = 'done', updated_at = now()
-                 WHERE id = $1 AND status IN ('pending', 'waiting_payment')
-             RETURNING email
-             )
-             INSERT INTO pro_access (email, name, expires_on)
-             SELECT o.email,
-                    COALESCE((SELECT name FROM users WHERE lower(email) = o.email ORDER BY created_at DESC LIMIT 1), ''),
-                    DATE '" . LIFETIME_DATE . "'
-               FROM o
-             ON CONFLICT (email) DO UPDATE
-                SET expires_on = DATE '" . LIFETIME_DATE . "', updated_at = now()
-             RETURNING email",
-            [$id]
-        );
-    } else {
-        $days = (int) $rawDays;
-        if (!in_array($days, ORDER_DAYS, true)) {
-            throw new InvalidArgumentException('invalid_days');
-        }
-        $rows = db_query(
-            "WITH o AS (
-                UPDATE pro_orders SET status = 'done', updated_at = now()
-                 WHERE id = $1 AND status IN ('pending', 'waiting_payment')
-             RETURNING email
-             )
-             INSERT INTO pro_access (email, name, expires_on)
-             SELECT o.email,
-                    COALESCE((SELECT name FROM users WHERE lower(email) = o.email ORDER BY created_at DESC LIMIT 1), ''),
-                    {$today} + $2::int
-               FROM o
-             ON CONFLICT (email) DO UPDATE
-                SET expires_on = CASE
-                        WHEN pro_access.expires_on >= DATE '2099-01-01' THEN pro_access.expires_on
-                        ELSE GREATEST(pro_access.expires_on, {$today}) + $2::int
-                    END,
-                    updated_at = now()
-             RETURNING email",
-            [$id, $days]
-        );
-    }
-    if (!$rows) {
-        throw new InvalidArgumentException('order_inactive');
-    }
+    $rows = db_query(
+        "WITH eligible AS (
+           SELECT id FROM pro_orders p WHERE id=\$1::uuid AND status IN ('pending','waiting_payment')
+             AND COALESCE(to_jsonb(p)->>'plan_tier','individual') <> 'school'
+             AND \$3::timestamptz >= created_at AND \$3::timestamptz < created_at + interval '30 minutes'
+             AND \$3::timestamptz <= now() FOR UPDATE
+         ), receipt AS (
+           INSERT INTO admin_payment_receipts(order_id,kind,received_at,verified_by)
+             SELECT id,'pro',\$3::timestamptz,\$4 FROM eligible RETURNING order_id
+         ), o AS (
+           UPDATE pro_orders SET status='done',updated_at=now()
+             FROM receipt WHERE pro_orders.id=receipt.order_id RETURNING pro_orders.email
+         )
+         INSERT INTO pro_access(email,name,expires_on)
+         SELECT o.email,COALESCE((SELECT name FROM users WHERE lower(email)=o.email ORDER BY created_at DESC LIMIT 1),''),
+           CASE WHEN \$2::int IS NULL THEN DATE '" . LIFETIME_DATE . "' ELSE {$today} + \$2::int END FROM o
+         ON CONFLICT(email) DO UPDATE SET expires_on=CASE
+           WHEN \$2::int IS NULL OR pro_access.expires_on >= DATE '2099-01-01' THEN DATE '" . LIFETIME_DATE . "'
+           ELSE GREATEST(pro_access.expires_on,{$today}) + \$2::int END, updated_at=now()
+         RETURNING email",
+        [$id,$days,$received,$admin]
+    );
+    if (!$rows) throw new InvalidArgumentException('payment_time');
 }
 
 function cancel_order(): void
@@ -203,11 +230,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             redirect('/dashboard?ok=deleted');
         }
         if ($action === 'order_done') {
-            complete_order();
+            if (($_POST['order_kind'] ?? 'pro') === 'credit') complete_credit_order(read_order_id(), $admin);
+            elseif (($_POST['order_kind'] ?? 'pro') === 'pro') complete_order($admin);
+            else throw new InvalidArgumentException('invalid_order');
             redirect('/dashboard?ok=order_done#pesanan');
         }
         if ($action === 'order_cancel') {
-            cancel_order();
+            if (($_POST['order_kind'] ?? 'pro') === 'credit') cancel_credit_order(read_order_id());
+            elseif (($_POST['order_kind'] ?? 'pro') === 'pro') cancel_order();
+            else throw new InvalidArgumentException('invalid_order');
             redirect('/dashboard?ok=order_cancel#pesanan');
         }
         redirect('/dashboard?err=action');
@@ -226,9 +257,9 @@ $q = mb_substr(trim((string) ($_GET['q'] ?? '')), 0, 80);
 $ordersTabRaw = (string) ($_GET['orders'] ?? 'active');
 $ordersTab = in_array($ordersTabRaw, ['active', 'done', 'cancelled'], true) ? $ordersTabRaw : 'active';
 $orderWhere = [
-    'active' => "o.status IN ('pending', 'waiting_payment')",
+    'active' => "o.status IN ('pending', 'waiting_payment') AND o.created_at + interval '30 minutes' > now()",
     'done' => "o.status = 'done'",
-    'cancelled' => "o.status = 'cancelled'",
+    'cancelled' => "o.status = 'cancelled' OR (o.status IN ('pending','waiting_payment') AND o.created_at + interval '30 minutes' <= now())",
 ][$ordersTab];
 $orders = [];
 $orderCounts = ['active' => 0, 'done' => 0, 'cancelled' => 0];
@@ -283,7 +314,10 @@ try {
     }
     $orders = db_query(
         "SELECT o.id, o.email, o.status, o.payment_method,
-                o.plan_code, o.plan_label, o.price_idr, o.duration_days,
+                o.plan_code, o.plan_label, o.price_idr, o.duration_days, o.created_at,
+                COALESCE(to_jsonb(o)->>'plan_tier','individual') AS plan_tier,
+                to_char((o.created_at + interval '30 minutes') AT TIME ZONE 'Asia/Jakarta','YYYY-MM-DD HH24:MI') AS deadline,
+                (o.created_at + interval '30 minutes' <= now() AND o.status IN ('pending','waiting_payment')) AS expired,
                 COALESCE(NULLIF(u.name, ''), '') AS name,
                 to_char(o.created_at AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD') AS d,
                 to_char(o.created_at AT TIME ZONE 'Asia/Jakarta', 'HH24:MI') AS t
@@ -294,9 +328,9 @@ try {
           LIMIT 50"
     );
     $oc = db_query(
-        "SELECT count(*) FILTER (WHERE status IN ('pending', 'waiting_payment'))::int AS active,
+        "SELECT count(*) FILTER (WHERE status IN ('pending', 'waiting_payment') AND created_at + interval '30 minutes' > now())::int AS active,
                 count(*) FILTER (WHERE status = 'done')::int AS done,
-                count(*) FILTER (WHERE status = 'cancelled')::int AS cancelled
+                count(*) FILTER (WHERE status = 'cancelled' OR (status IN ('pending','waiting_payment') AND created_at + interval '30 minutes' <= now()))::int AS cancelled
            FROM pro_orders"
     )[0] ?? [];
     foreach ($orderCounts as $key => $_) {
@@ -307,6 +341,24 @@ try {
 } catch (RuntimeException $ex) {
     error_log('Dashboard query failed: ' . $ex->getMessage());
     $dbError = 'Data belum dapat dimuat dari database. Periksa DATABASE_URL lalu muat ulang halaman.';
+}
+
+// Credit orders live in the separate AI database. Keep PRO visible if AI is unavailable.
+foreach ($orders as &$order) $order['kind'] = 'pro';
+unset($order);
+$creditError = null;
+try {
+    $creditOrders = order_list_credit($ordersTab);
+    foreach ($creditOrders as &$order) $order['kind'] = 'credit';
+    unset($order);
+    $orders = array_merge($orders, $creditOrders);
+    usort($orders, static fn($a, $b) => strtotime((string) $b['created_at']) <=> strtotime((string) $a['created_at']));
+    $orders = array_slice($orders, 0, 50);
+    $creditCounts = order_count_credit();
+    foreach ($orderCounts as $key => $_) $orderCounts[$key] += (int) ($creditCounts[$key] ?? 0);
+} catch (RuntimeException $ex) {
+    $creditError = 'Pesanan kredit belum dapat dimuat. Periksa AI_DATABASE_URL dan skema AI.';
+    error_log('Credit order list unavailable.');
 }
 
 $csrf = csrf_token();
@@ -434,7 +486,7 @@ $tabBase = ['q' => $q, 'orders' => $ordersTab];
         <div class="panel-heading">
           <div>
             <h2>Pesanan masuk</h2>
-            <p>Tekan Selesai setelah DANA atau GoPay diterima, maka PRO langsung aktif untuk email pemesan.</p>
+            <p>Konfirmasi setelah memeriksa pembayaran PRO atau kredit. Batas pembayaran 30 menit sejak pesanan dibuat.</p>
           </div>
         </div>
         <div class="list-toolbar">
@@ -451,11 +503,12 @@ $tabBase = ['q' => $q, 'orders' => $ordersTab];
           </nav>
         </div>
 
+        <?php if ($creditError): ?><p class="notice notice-warn"><?= e($creditError) ?></p><?php endif; ?>
         <?php if (!$orders): ?>
           <div class="empty-state">
             <div class="empty-icon"><?= icon('file', 22) ?></div>
             <h3>Belum ada pesanan</h3>
-            <p>Pesanan muncul di sini setelah pengguna menekan Upgrade ke PRO di Ulanganku.</p>
+            <p>Pesanan PRO dan kredit AI akan muncul di sini.</p>
           </div>
         <?php else: ?>
           <div class="table">
@@ -478,14 +531,19 @@ $tabBase = ['q' => $q, 'orders' => $ordersTab];
                 $oDefaultDays = $oPlanCode === 'lifetime'
                     ? 'lifetime'
                     : ($oDurationDays !== null && in_array($oDurationDays, ORDER_DAYS, true) ? (string) $oDurationDays : '30');
+                $kind = (string) $order['kind'];
+                $schoolOrder = $kind === 'pro' && ($order['plan_tier'] ?? '') === 'school';
+                $expired = in_array($order['expired'] ?? false, [true, 't', 'true', '1', 1], true);
                 $oActive = in_array($ost, ['pending', 'waiting_payment'], true);
+                if ($kind === 'credit') $oPlanLabel = 'Kredit AI · ' . $oPlanLabel . ' (' . $order['credits'] . ' kredit)';
                 $oBadge = $ost === 'done' ? 'badge-published' : ($ost === 'cancelled' ? 'badge-closed' : 'badge-working');
-                $oLabel = ORDER_LABELS[$ost] ?? $ost;
+                $oLabel = $expired ? 'Waktu pembayaran habis' : ($ost === 'confirmed' ? 'Selesai' : (ORDER_LABELS[$ost] ?? $ost));
+                if ($kind === 'credit' && !$expired && $ost === 'pending') $oLabel = 'Menunggu pembayaran';
             ?>
               <div class="table-row order-cols row-with-actions">
                 <span class="cell-main">
                   <b><?= e($oName !== '' ? $oName : $oEmail) ?></b>
-                  <small class="truncate"><?= e($oName !== '' ? $oEmail . ' · ' : '') ?>Kode <?= e(strtoupper(substr($oid, 0, 8))) ?></small>
+                  <small class="truncate"><?= $kind === 'credit' ? 'Kredit AI · ' : 'PRO · ' ?><?= e($oName !== '' ? $oEmail . ' · ' : '') ?>Kode <?= e(strtoupper(substr($oid, 0, 8))) ?></small>
                   <small class="show-sm"><?= e(($oPlanLabel !== '' ? $oPlanSummary . ' · ' : '') . ($oMethod !== '' ? $oMethod : 'Metode belum dipilih') . ' · ' . $oLabel) ?></small>
                 </span>
                 <span class="hide-sm cell-main">
@@ -494,16 +552,17 @@ $tabBase = ['q' => $q, 'orders' => $ordersTab];
                 </span>
                 <span class="hide-sm"><?= e($oMethod !== '' ? $oMethod : '–') ?></span>
                 <span class="hide-sm"><em class="badge <?= e($oBadge) ?>"><?= e($oLabel) ?></em></span>
-                <span class="hide-sm"><?= e(format_date_id((string) $order['d']) . ', ' . (string) $order['t']) ?></span>
+                <span class="hide-sm cell-main"><?= e(format_date_id((string) $order['d']) . ', ' . (string) $order['t']) ?>
+                  <?php if ($oActive): ?><small>Batas <?= e($order['deadline']) ?> WIB</small><?php endif; ?></span>
                 <span class="row-actions">
                   <?php if ($oActive): ?>
                     <button type="button" class="btn btn-primary btn-sm" data-open="done-modal"
-                            data-order-id="<?= e($oid) ?>"
+                            data-order-id="<?= e($oid) ?>" data-kind="<?= e($kind) ?>" data-school="<?= $schoolOrder ? '1' : '0' ?>"
                             data-email="<?= e($oEmail) ?>"
                             data-plan="<?= e($oPlanSummary) ?>"
                             data-days="<?= e($oDefaultDays) ?>">Selesai</button>
                     <button type="button" class="btn btn-outline btn-sm" data-open="cancel-modal"
-                            data-order-id="<?= e($oid) ?>" data-email="<?= e($oEmail) ?>">Batal</button>
+                            data-order-id="<?= e($oid) ?>" data-kind="<?= e($kind) ?>" data-email="<?= e($oEmail) ?>">Batal</button>
                   <?php endif; ?>
                 </span>
               </div>
@@ -644,6 +703,7 @@ $tabBase = ['q' => $q, 'orders' => $ordersTab];
     <form method="post" action="/dashboard" class="modal-form">
       <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
       <input type="hidden" name="action" value="order_done">
+      <input type="hidden" name="order_kind" id="done-order-kind" value="pro">
       <input type="hidden" name="order_id" id="done-order-id" value="">
       <div class="modal-header">
         <div class="modal-title">
@@ -656,9 +716,9 @@ $tabBase = ['q' => $q, 'orders' => $ordersTab];
         <button type="button" class="icon-button" aria-label="Tutup" data-close><?= icon('close', 18) ?></button>
       </div>
       <div class="modal-body">
-        <p class="modal-text">Akses PRO akan diaktifkan untuk <b id="done-email"></b>.</p>
+        <p class="modal-text"><span id="done-description">Akses PRO akan diaktifkan untuk</span> <b id="done-email"></b>.</p>
         <p class="modal-text" id="done-plan-row" hidden style="margin-top:6px">Paket dipilih: <b id="done-plan"></b></p>
-        <label class="field" style="margin-top:14px">
+        <label class="field" id="done-days-field" style="margin-top:14px">
           <span>Durasi akses PRO</span>
           <select class="select" name="days" id="done-days">
             <option value="30" selected>Pro 1 Bulan (30 hari)</option>
@@ -668,6 +728,10 @@ $tabBase = ['q' => $q, 'orders' => $ordersTab];
             <option value="lifetime">Pro Selamanya (Lifetime)</option>
           </select>
           <small>Durasi otomatis menyesuaikan paket pesanan. Jika email sudah punya PRO aktif, durasi ditambahkan dari tanggal kadaluarsa saat ini.</small>
+        </label>
+        <label class="field" style="margin-top:14px"><span>Waktu pembayaran diterima (WIB)</span>
+          <input class="plain-input" type="datetime-local" name="received_at" step="1" required>
+          <small>Masukkan waktu penerimaan yang sudah diperiksa. Pembayaran harus diterima dalam 30 menit sejak pesanan dibuat.</small>
         </label>
       </div>
       <div class="modal-footer">
@@ -684,13 +748,14 @@ $tabBase = ['q' => $q, 'orders' => $ordersTab];
     <form method="post" action="/dashboard" class="modal-form">
       <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
       <input type="hidden" name="action" value="order_cancel">
+      <input type="hidden" name="order_kind" id="cancel-order-kind" value="pro">
       <input type="hidden" name="order_id" id="cancel-order-id" value="">
       <div class="modal-header">
         <div class="modal-title">
           <div class="modal-icon"><?= icon('close', 18) ?></div>
           <div>
             <h2 id="cancel-title">Batalkan pesanan?</h2>
-            <p>Pengguna tidak mendapat akses PRO dari pesanan ini.</p>
+            <p>Pesanan ini tidak akan diaktifkan.</p>
           </div>
         </div>
         <button type="button" class="icon-button" aria-label="Tutup" data-close><?= icon('close', 18) ?></button>
