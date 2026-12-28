@@ -7,5 +7,9 @@
       <div class="topbar-actions">
         <button type="button" class="btn btn-primary" data-open="form-modal"><?= icon('plus', 16) ?> Tambah akses</button>
       </div>
+      <?php else: ?>
+      <div class="topbar-actions">
+        <a class="btn btn-primary" href="/dashboard?open=create-access"><?= icon('plus', 16) ?> Tambah akses</a>
+      </div>
       <?php endif; ?>
     </header>

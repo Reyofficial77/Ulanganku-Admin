@@ -6,6 +6,10 @@
     <button type="button" class="btn btn-primary btn-block create-button" data-open="form-modal">
       <?= icon('plus', 18) ?> Tambah akses
     </button>
+    <?php else: ?>
+    <a class="btn btn-primary btn-block create-button" href="/dashboard?open=create-access">
+      <?= icon('plus', 18) ?> Tambah akses
+    </a>
     <?php endif; ?>
 
     <nav class="main-nav" aria-label="Navigasi admin">

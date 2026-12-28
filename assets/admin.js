@@ -82,6 +82,12 @@
     });
   });
 
+  // Tombol tambah akses dari halaman lain kembali ke dashboard, lalu membuka form.
+  if (new URLSearchParams(window.location.search).get('open') === 'create-access') {
+    var createAccessTrigger = document.querySelector('[data-open="form-modal"]');
+    if (createAccessTrigger) createAccessTrigger.click();
+  }
+
   // Chip cepat untuk tanggal kadaluarsa
   document.querySelectorAll('[data-add-days]').forEach(function (chip) {
     chip.addEventListener('click', function () {
