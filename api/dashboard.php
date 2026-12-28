@@ -123,10 +123,10 @@ function read_order_id(): string
  * Tandai pesanan selesai dan aktifkan PRO untuk email pemesan dalam SATU query,
  * jadi tidak mungkin pesanan selesai tetapi aksesnya gagal dibuat.
  */
-function complete_school_order(string $id, string $admin, string $received): void
+function complete_school_order(string $id, string $admin, string $received, string $source): void
 {
     $today = "(now() AT TIME ZONE 'Asia/Jakarta')::date";
-    $rows = db_query(
+    $rows = order_pro_query(
       "WITH eligible AS (
          SELECT id FROM pro_orders p WHERE id=\$1::uuid AND status IN ('pending','waiting_payment')
            AND plan_tier='school' AND duration_days > 0 AND max_seats > 0
@@ -158,7 +158,7 @@ function complete_school_order(string $id, string $admin, string $received): voi
            school_name=COALESCE(NULLIF(EXCLUDED.school_name,''),school_plans.school_name),
            plan_code=EXCLUDED.plan_code,max_seats=EXCLUDED.max_seats,
            expires_on=GREATEST(school_plans.expires_on,EXCLUDED.expires_on),updated_at=now()
-         RETURNING owner_email", [$id,$received,$admin]);
+         RETURNING owner_email", [$id,$received,$admin], $source);
     if (!$rows) throw new InvalidArgumentException('payment_time');
 }
 
@@ -166,9 +166,10 @@ function complete_order(string $admin): void
 {
     $id = read_order_id();
     $received = order_received_at();
-    $tier = db_query("SELECT COALESCE(to_jsonb(o)->>'plan_tier','individual') AS tier FROM pro_orders o WHERE id=\$1::uuid", [$id]);
+    $source = order_source();
+    $tier = order_pro_query("SELECT COALESCE(to_jsonb(o)->>'plan_tier','individual') AS tier FROM pro_orders o WHERE id=\$1::uuid", [$id], $source);
     if (($tier[0]['tier'] ?? '') === 'school') {
-        complete_school_order($id, $admin, $received);
+        complete_school_order($id, $admin, $received, $source);
         return;
     }
     $rawDays = trim((string) ($_POST['days'] ?? ''));
@@ -177,7 +178,7 @@ function complete_order(string $admin): void
     }
     $days = $rawDays === 'lifetime' ? null : (int) $rawDays;
     $today = "(now() AT TIME ZONE 'Asia/Jakarta')::date";
-    $rows = db_query(
+    $rows = order_pro_query(
         "WITH eligible AS (
            SELECT id FROM pro_orders p WHERE id=\$1::uuid AND status IN ('pending','waiting_payment')
              AND COALESCE(to_jsonb(p)->>'plan_tier','individual') <> 'school'
@@ -197,7 +198,7 @@ function complete_order(string $admin): void
            WHEN \$2::int IS NULL OR pro_access.expires_on >= DATE '2099-01-01' THEN DATE '" . LIFETIME_DATE . "'
            ELSE GREATEST(pro_access.expires_on,{$today}) + \$2::int END, updated_at=now()
          RETURNING email",
-        [$id,$days,$received,$admin]
+        [$id,$days,$received,$admin], $source
     );
     if (!$rows) throw new InvalidArgumentException('payment_time');
 }
@@ -205,10 +206,10 @@ function complete_order(string $admin): void
 function cancel_order(): void
 {
     $id = read_order_id();
-    $rows = db_query(
+    $rows = order_pro_query(
         "UPDATE pro_orders SET status = 'cancelled', updated_at = now()
           WHERE id = $1 AND status IN ('pending', 'waiting_payment') RETURNING id",
-        [$id]
+        [$id], order_source()
     );
     if (!$rows) {
         throw new InvalidArgumentException('order_inactive');
@@ -220,7 +221,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
     $action = (string) ($_POST['action'] ?? '');
     try {
-        ensure_schema();
+        if ($action === 'save' || $action === 'delete') ensure_schema();
         if ($action === 'save') {
             save_access();
             redirect('/dashboard?ok=saved');
@@ -288,7 +289,6 @@ $flashOk = OK_MESSAGES[(string) ($_GET['ok'] ?? '')] ?? null;
 $flashErr = ERR_MESSAGES[(string) ($_GET['err'] ?? '')] ?? null;
 
 try {
-    ensure_schema();
     $rows = db_query(
         "SELECT p.email,
                 COALESCE(NULLIF(p.name, ''), u.name, '') AS name,
@@ -312,30 +312,6 @@ try {
     foreach ($counts as $key => $_) {
         $counts[$key] = (int) ($countRow[$key] ?? 0);
     }
-    $orders = db_query(
-        "SELECT o.id, o.email, o.status, o.payment_method,
-                o.plan_code, o.plan_label, o.price_idr, o.duration_days, o.created_at,
-                COALESCE(to_jsonb(o)->>'plan_tier','individual') AS plan_tier,
-                to_char((o.created_at + interval '30 minutes') AT TIME ZONE 'Asia/Jakarta','YYYY-MM-DD HH24:MI') AS deadline,
-                (o.created_at + interval '30 minutes' <= now() AND o.status IN ('pending','waiting_payment')) AS expired,
-                COALESCE(NULLIF(u.name, ''), '') AS name,
-                to_char(o.created_at AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD') AS d,
-                to_char(o.created_at AT TIME ZONE 'Asia/Jakarta', 'HH24:MI') AS t
-           FROM pro_orders o
-           LEFT JOIN users u ON u.id = o.user_id
-          WHERE {$orderWhere}
-          ORDER BY o.created_at DESC
-          LIMIT 50"
-    );
-    $oc = db_query(
-        "SELECT count(*) FILTER (WHERE status IN ('pending', 'waiting_payment') AND created_at + interval '30 minutes' > now())::int AS active,
-                count(*) FILTER (WHERE status = 'done')::int AS done,
-                count(*) FILTER (WHERE status = 'cancelled' OR (status IN ('pending','waiting_payment') AND created_at + interval '30 minutes' <= now()))::int AS cancelled
-           FROM pro_orders"
-    )[0] ?? [];
-    foreach ($orderCounts as $key => $_) {
-        $orderCounts[$key] = (int) ($oc[$key] ?? 0);
-    }
     $userRow = db_query('SELECT count(*)::int AS n FROM users')[0] ?? [];
     $users = (int) ($userRow['n'] ?? 0);
 } catch (RuntimeException $ex) {
@@ -343,23 +319,39 @@ try {
     $dbError = 'Data belum dapat dimuat dari database. Periksa DATABASE_URL lalu muat ulang halaman.';
 }
 
-// Credit orders live in the separate AI database. Keep PRO visible if AI is unavailable.
-foreach ($orders as &$order) $order['kind'] = 'pro';
-unset($order);
+// Query order stores independently so a full or unavailable primary does not hide other orders.
+$altError = null;
+$orderError = null;
+foreach (['main', 'alt'] as $source) {
+    if ($source === 'alt' && order_alt_env() === null) continue;
+    try {
+        $sourceOrders = order_list_pro($orderWhere, $source);
+        foreach ($sourceOrders as &$order) { $order['kind'] = 'pro'; $order['source'] = $source; }
+        unset($order);
+        $orders = array_merge($orders, $sourceOrders);
+        $sourceCounts = order_count_pro($source);
+        foreach ($orderCounts as $key => $_) $orderCounts[$key] += (int) ($sourceCounts[$key] ?? 0);
+    } catch (RuntimeException $ex) {
+        if ($source === 'alt') $altError = 'Pesanan database alternatif belum dapat dimuat.';
+        else $orderError = 'Pesanan PRO database utama belum dapat dimuat.';
+        error_log('PRO order list unavailable.');
+    }
+}
 $creditError = null;
 try {
     $creditOrders = order_list_credit($ordersTab);
-    foreach ($creditOrders as &$order) $order['kind'] = 'credit';
+    foreach ($creditOrders as &$order) { $order['kind'] = 'credit'; $order['source'] = 'ai'; }
     unset($order);
     $orders = array_merge($orders, $creditOrders);
-    usort($orders, static fn($a, $b) => strtotime((string) $b['created_at']) <=> strtotime((string) $a['created_at']));
-    $orders = array_slice($orders, 0, 50);
     $creditCounts = order_count_credit();
     foreach ($orderCounts as $key => $_) $orderCounts[$key] += (int) ($creditCounts[$key] ?? 0);
 } catch (RuntimeException $ex) {
     $creditError = 'Pesanan kredit belum dapat dimuat. Periksa AI_DATABASE_URL dan skema AI.';
     error_log('Credit order list unavailable.');
 }
+
+usort($orders, static fn($a, $b) => strtotime((string) $b['created_at']) <=> strtotime((string) $a['created_at']));
+$orders = array_slice($orders, 0, 50);
 
 $csrf = csrf_token();
 $todayLong = format_date_long(new DateTimeImmutable('now', new DateTimeZone('Asia/Jakarta')));
@@ -503,6 +495,8 @@ $tabBase = ['q' => $q, 'orders' => $ordersTab];
           </nav>
         </div>
 
+        <?php if ($orderError): ?><p class="notice notice-warn"><?= e($orderError) ?></p><?php endif; ?>
+        <?php if ($altError): ?><p class="notice notice-warn"><?= e($altError) ?></p><?php endif; ?>
         <?php if ($creditError): ?><p class="notice notice-warn"><?= e($creditError) ?></p><?php endif; ?>
         <?php if (!$orders): ?>
           <div class="empty-state">
@@ -557,12 +551,12 @@ $tabBase = ['q' => $q, 'orders' => $ordersTab];
                 <span class="row-actions">
                   <?php if ($oActive): ?>
                     <button type="button" class="btn btn-primary btn-sm" data-open="done-modal"
-                            data-order-id="<?= e($oid) ?>" data-kind="<?= e($kind) ?>" data-school="<?= $schoolOrder ? '1' : '0' ?>"
+                            data-order-id="<?= e($oid) ?>" data-kind="<?= e($kind) ?>" data-source="<?= e($order['source']) ?>" data-school="<?= $schoolOrder ? '1' : '0' ?>"
                             data-email="<?= e($oEmail) ?>"
                             data-plan="<?= e($oPlanSummary) ?>"
                             data-days="<?= e($oDefaultDays) ?>">Selesai</button>
                     <button type="button" class="btn btn-outline btn-sm" data-open="cancel-modal"
-                            data-order-id="<?= e($oid) ?>" data-kind="<?= e($kind) ?>" data-email="<?= e($oEmail) ?>">Batal</button>
+                            data-order-id="<?= e($oid) ?>" data-kind="<?= e($kind) ?>" data-source="<?= e($order['source']) ?>" data-email="<?= e($oEmail) ?>">Batal</button>
                   <?php endif; ?>
                 </span>
               </div>
@@ -704,6 +698,7 @@ $tabBase = ['q' => $q, 'orders' => $ordersTab];
       <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
       <input type="hidden" name="action" value="order_done">
       <input type="hidden" name="order_kind" id="done-order-kind" value="pro">
+      <input type="hidden" name="order_source" id="done-order-source" value="main">
       <input type="hidden" name="order_id" id="done-order-id" value="">
       <div class="modal-header">
         <div class="modal-title">
@@ -749,6 +744,7 @@ $tabBase = ['q' => $q, 'orders' => $ordersTab];
       <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
       <input type="hidden" name="action" value="order_cancel">
       <input type="hidden" name="order_kind" id="cancel-order-kind" value="pro">
+      <input type="hidden" name="order_source" id="cancel-order-source" value="main">
       <input type="hidden" name="order_id" id="cancel-order-id" value="">
       <div class="modal-header">
         <div class="modal-title">

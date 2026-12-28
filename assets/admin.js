@@ -46,6 +46,7 @@
         document.getElementById('done-order-id').value = ds.orderId || '';
         var credit = ds.kind === 'credit';
         document.getElementById('done-order-kind').value = credit ? 'credit' : 'pro';
+        document.getElementById('done-order-source').value = ds.source || 'main';
         document.getElementById('done-description').textContent = credit ? 'Kredit AI akan ditambahkan untuk' : 'Akses PRO akan diaktifkan untuk';
         document.getElementById('done-days-field').style.display = credit || ds.school === '1' ? 'none' : '';
         document.querySelector('#done-modal [name="received_at"]').value = '';
@@ -69,6 +70,7 @@
         document.getElementById('cancel-email').textContent = ds.email || '';
         document.getElementById('cancel-order-id').value = ds.orderId || '';
         document.getElementById('cancel-order-kind').value = ds.kind === 'credit' ? 'credit' : 'pro';
+        document.getElementById('cancel-order-source').value = ds.source || 'main';
       }
 
       if (modal.id === 'delete-modal') {

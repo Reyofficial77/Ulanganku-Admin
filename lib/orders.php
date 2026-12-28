@@ -6,6 +6,54 @@ if (realpath(__FILE__) === realpath($_SERVER['SCRIPT_FILENAME'] ?? '')) {
     exit;
 }
 
+function order_alt_env(): ?string
+{
+    foreach (['ALT_DATABASE_URL', 'ALT_POSTGRES_URL', 'DATABASE_URL_ALT'] as $key) {
+        $value = getenv($key);
+        if ($value !== false && trim($value) !== '' && trim($value) !== trim((string) getenv('DATABASE_URL'))) return $key;
+    }
+    return null;
+}
+
+function order_pro_query(string $sql, array $params = [], string $source = 'main'): array
+{
+    if ($source === 'main') return db_query($sql, $params);
+    $env = order_alt_env();
+    if ($source !== 'alt' || $env === null) throw new InvalidArgumentException('invalid_order');
+    return db_query($sql, $params, $env);
+}
+
+function order_source(): string
+{
+    $source = (string) ($_POST['order_source'] ?? 'main');
+    if (!in_array($source, ['main','alt'], true) || ($source === 'alt' && order_alt_env() === null)) {
+        throw new InvalidArgumentException('invalid_order');
+    }
+    return $source;
+}
+
+function order_list_pro(string $where, string $source): array
+{
+    return order_pro_query("SELECT o.id,o.email,o.status,o.payment_method,o.plan_code,o.plan_label,o.price_idr,
+      o.duration_days,o.created_at,COALESCE(to_jsonb(o)->>'plan_tier','individual') AS plan_tier,
+      COALESCE(NULLIF(u.name,''),'') AS name,
+      to_char(o.created_at AT TIME ZONE 'Asia/Jakarta','YYYY-MM-DD') AS d,
+      to_char(o.created_at AT TIME ZONE 'Asia/Jakarta','HH24:MI') AS t,
+      to_char((o.created_at + interval '30 minutes') AT TIME ZONE 'Asia/Jakarta','YYYY-MM-DD HH24:MI') AS deadline,
+      (o.created_at + interval '30 minutes' <= now() AND o.status IN ('pending','waiting_payment')) AS expired
+      FROM pro_orders o LEFT JOIN users u ON u.id=o.user_id
+      WHERE {$where} ORDER BY o.created_at DESC LIMIT 50", [], $source);
+}
+
+function order_count_pro(string $source): array
+{
+    return order_pro_query("SELECT
+      count(*) FILTER (WHERE status IN ('pending','waiting_payment') AND created_at + interval '30 minutes' > now())::int AS active,
+      count(*) FILTER (WHERE status='done')::int AS done,
+      count(*) FILTER (WHERE status='cancelled' OR (status IN ('pending','waiting_payment') AND created_at + interval '30 minutes' <= now()))::int AS cancelled
+      FROM pro_orders", [], $source)[0] ?? [];
+}
+
 function order_ai_query(string $sql, array $params = []): array
 {
     return db_query($sql, $params, 'AI_DATABASE_URL');
