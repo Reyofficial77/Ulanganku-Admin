@@ -1,6 +1,11 @@
 <?php
 require __DIR__ . '/../lib/bootstrap.php';
 require __DIR__ . '/../lib/orders.php';
+if (($_GET['section'] ?? '') === 'discounts') {
+    define('ADMIN_DASHBOARD_SECTION', true);
+    require __DIR__ . '/discounts.php';
+    exit;
+}
 send_security_headers();
 $admin = require_admin();
 
@@ -370,51 +375,10 @@ $tabBase = ['q' => $q, 'orders' => $ordersTab];
   <link rel="stylesheet" href="assets/admin.css">
 </head>
 <body>
+<?php $activeSection = 'access'; $pageTitle = 'Akses PRO'; $showCreateAccess = true; ?>
 <div class="app-shell">
-
-  <aside class="sidebar" id="sidebar">
-    <a href="/dashboard" class="sidebar-brand" aria-label="Beranda admin"><?= brand() ?></a>
-
-    <button type="button" class="btn btn-primary btn-block create-button" data-open="form-modal">
-      <?= icon('plus', 18) ?> Tambah akses
-    </button>
-
-    <nav class="main-nav" aria-label="Navigasi admin">
-      <a href="/dashboard#pesanan"><?= icon('file') ?> Pesanan masuk<?php if ($orderCounts['active'] > 0): ?> <span class="nav-count"><?= $orderCounts['active'] ?></span><?php endif; ?></a>
-      <a href="/dashboard#akses" class="active" aria-current="page"><?= icon('shield') ?> Akses PRO</a>
-      <a href="/api/discounts.php"><?= icon('shield') ?> Diskon PRO</a>
-    </nav>
-
-    <div class="sidebar-spacer"></div>
-
-    <a href="https://ulanganku.vercel.app" class="sidebar-link" target="_blank" rel="noopener noreferrer">
-      <?= icon('external', 17) ?> Halaman utama
-    </a>
-
-    <div class="account-card">
-      <span class="avatar-fallback"><?= e(strtoupper(substr($admin, 0, 1))) ?></span>
-      <div class="account-text">
-        <strong title="<?= e($admin) ?>"><?= e($admin) ?></strong>
-        <span>Administrator</span>
-      </div>
-      <form method="post" action="/logout">
-        <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
-        <button class="icon-button" type="submit" aria-label="Keluar" title="Keluar"><?= icon('logout', 17) ?></button>
-      </form>
-    </div>
-  </aside>
-
-  <button type="button" class="sidebar-backdrop" id="sidebar-backdrop" aria-label="Tutup menu" hidden data-toggle-sidebar></button>
-
-  <main class="workspace">
-    <header class="topbar">
-      <button type="button" class="icon-button mobile-menu" aria-label="Buka menu" data-toggle-sidebar><?= icon('menu') ?></button>
-      <div class="topbar-title">Akses PRO</div>
-      <div class="topbar-actions">
-        <button type="button" class="btn btn-primary" data-open="form-modal"><?= icon('plus', 16) ?> Tambah akses</button>
-      </div>
-    </header>
-
+<?php require __DIR__ . '/../lib/dashboard-sidebar.php'; ?>
+<?php require __DIR__ . '/../lib/dashboard-topbar.php'; ?>
     <div class="page-content">
       <section class="welcome-row">
         <div>
