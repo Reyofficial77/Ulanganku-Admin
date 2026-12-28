@@ -1,6 +1,11 @@
 <?php
 require __DIR__ . '/../lib/bootstrap.php';
 require __DIR__ . '/../lib/orders.php';
+if (($_GET['section'] ?? '') === 'notices') {
+    define('ADMIN_DASHBOARD_SECTION', true);
+    require __DIR__ . '/notices.php';
+    exit;
+}
 if (($_GET['section'] ?? '') === 'discounts') {
     define('ADMIN_DASHBOARD_SECTION', true);
     require __DIR__ . '/discounts.php';

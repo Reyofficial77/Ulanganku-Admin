@@ -12,6 +12,7 @@
       <a href="/dashboard#pesanan"><?= icon('file') ?> Pesanan masuk<?php if ($orderCounts['active'] > 0): ?> <span class="nav-count"><?= $orderCounts['active'] ?></span><?php endif; ?></a>
       <a href="/dashboard#akses" <?= $activeSection === 'access' ? 'class="active" aria-current="page"' : '' ?>><?= icon('shield') ?> Akses PRO</a>
       <a href="/dashboard?section=discounts" <?= $activeSection === 'discounts' ? 'class="active" aria-current="page"' : '' ?>><?= icon('shield') ?> Diskon PRO</a>
+      <a href="/dashboard?section=notices" <?= $activeSection === 'notices' ? 'class="active" aria-current="page"' : '' ?>><?= icon('file') ?> Iklan &amp; Announcement</a>
     </nav>
 
     <div class="sidebar-spacer"></div>
