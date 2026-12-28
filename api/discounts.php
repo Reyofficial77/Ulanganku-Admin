@@ -27,7 +27,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = $e->getMessage();
     } catch (Throwable $e) {
         error_log('Discount update failed.');
-        $error = 'Diskon gagal disimpan. Periksa konfigurasi database dan migrasi.';
+        $error = discount_database_help();
     }
 }
 $tab = (($_GET['tab'] ?? '') === 'codes' || in_array($_POST['action'] ?? '', ['save_promo','disable_promo'], true)) ? 'codes' : 'automatic';
@@ -47,7 +47,7 @@ try {
     }
     $audit = discount_db("SELECT actor,plan_code,action,created_at FROM pro_discount_audit ORDER BY created_at DESC LIMIT 30");
 } catch (Throwable $e) {
-    $error = $error ?: 'Database diskon belum tersedia. Jalankan discount-schema.sql pada AI_DATABASE_URL.';
+    $error = $error ?: discount_database_help();
 }
 $byPlan = [];
 foreach ($rules as $rule) $byPlan[$rule['plan_code']] = $rule;

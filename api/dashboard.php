@@ -356,7 +356,7 @@ try {
     $creditCounts = order_count_credit();
     foreach ($orderCounts as $key => $_) $orderCounts[$key] += (int) ($creditCounts[$key] ?? 0);
 } catch (RuntimeException $ex) {
-    $creditError = 'Pesanan kredit belum dapat dimuat. Periksa AI_DATABASE_URL dan skema AI.';
+    $creditError = order_credit_database_help();
     error_log('Credit order list unavailable.');
 }
 

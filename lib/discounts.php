@@ -40,6 +40,14 @@ function discount_db(string $sql, array $params = []): array
     return $data['rows'] ?? [];
 }
 
+function discount_database_help(): string
+{
+    if (trim((string) getenv('AI_DATABASE_URL')) === '') {
+        return 'AI_DATABASE_URL belum diatur. Tambahkan URL database AI pada environment Ulanganku Admin.';
+    }
+    return 'Database diskon belum dapat diakses. Pastikan AI_DATABASE_URL tersedia dan jalankan discount-schema.sql pada database AI.';
+}
+
 function discount_date(mixed $value): ?string
 {
     $s = trim((string) $value);
